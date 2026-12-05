@@ -51,3 +51,27 @@ class EpfoLoginAdapterProtocol(Protocol):
     def is_browser_open(self) -> bool: ...
 
     def close(self) -> None: ...
+
+
+class ExcelAdapterProtocol(Protocol):
+    """Port for reading source/target Excel workbooks and writing mapped output."""
+
+    def get_sheet_names(self, file_path: str) -> list[str]: ...
+
+    def detect_header_row(self, file_path: str, sheet_name: str, max_scan_rows: int = 10) -> int: ...
+
+    def read_headers(self, file_path: str, sheet_name: str, header_row: int) -> list[str]: ...
+
+    def read_rows(
+        self, file_path: str, sheet_name: str, header_row: int
+    ) -> tuple[list[str], list[dict[str, str]]]: ...
+
+    def write_mapped_workbook(
+        self,
+        template_path: str,
+        template_sheet: str,
+        template_header_row: int,
+        output_path: str,
+        target_headers: list[str],
+        mapped_rows: list[list[str]],
+    ) -> None: ...

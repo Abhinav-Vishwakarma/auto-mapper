@@ -16,8 +16,10 @@ from PySide6.QtWidgets import (
 )
 
 from epfo_assistant.application.dashboard_service import DashboardService
+from epfo_assistant.application.excel_mapping_service import ExcelMappingService
 from epfo_assistant.application.login_service import LoginService
 from epfo_assistant.domain.protocols import LoggerProtocol, SessionStoreProtocol
+from epfo_assistant.ui.tabs.excel_mapping_tab import ExcelMappingTab
 from epfo_assistant.ui.tabs.login_tab import LoginTab
 from epfo_assistant.ui.tabs.placeholder_tab import WorkflowTabShell
 from epfo_assistant.ui.widgets.dashboard_bar import DashboardBar
@@ -94,6 +96,7 @@ class MainWindow(QMainWindow):
         session_store: SessionStoreProtocol,
         logger: LoggerProtocol,
         login_service: LoginService | None = None,
+        excel_mapping_service: ExcelMappingService | None = None,
         app_title: str = "EPFO Processing Assistant",
     ) -> None:
         super().__init__()
@@ -101,6 +104,8 @@ class MainWindow(QMainWindow):
         self._session_store = session_store
         self._logger = logger
         self._login_service = login_service
+        self._excel_mapping_service = excel_mapping_service
+        self.last_mapped_excel_path: str = ""
 
         self.setWindowTitle(app_title)
         self.resize(1200, 760)
@@ -149,6 +154,10 @@ class MainWindow(QMainWindow):
             if idx == 0 and self._login_service is not None:
                 tab: QWidget = LoginTab(login_service=self._login_service)
                 tab.session_changed.connect(self.refresh_dashboard)
+            elif idx == 1 and self._excel_mapping_service is not None:
+                tab = ExcelMappingTab(service=self._excel_mapping_service)
+                tab.records_updated.connect(self.refresh_dashboard)
+                tab.mapping_completed.connect(self._on_mapping_completed)
             else:
                 tab = WorkflowTabShell(
                     title=spec.title,
@@ -161,6 +170,11 @@ class MainWindow(QMainWindow):
         self.nav_list.currentRowChanged.connect(self.tab_stack.setCurrentIndex)
         self.nav_list.setCurrentRow(0)
         self.refresh_dashboard()
+
+    def _on_mapping_completed(self, output_path: str) -> None:
+        """Store the UBR output path and advance to Step 3 (TXT Processor)."""
+        self.last_mapped_excel_path = output_path
+        self.nav_list.setCurrentRow(2)
 
     def refresh_dashboard(self) -> None:
         """Sync the DashboardBar with the latest DashboardService state."""

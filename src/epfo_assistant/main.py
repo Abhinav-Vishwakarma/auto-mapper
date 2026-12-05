@@ -5,10 +5,12 @@ import sys
 from PySide6.QtWidgets import QApplication
 
 from epfo_assistant.application.dashboard_service import DashboardService
+from epfo_assistant.application.excel_mapping_service import ExcelMappingService
 from epfo_assistant.application.login_service import LoginService
 from epfo_assistant.infrastructure.config_loader import load_settings
 from epfo_assistant.infrastructure.database.sqlite_repository import SqliteHistoryRepository
 from epfo_assistant.infrastructure.epfo.playwright_login import PlaywrightLoginAdapter
+from epfo_assistant.infrastructure.files.openpyxl_excel_adapter import OpenPyxlExcelAdapter
 from epfo_assistant.infrastructure.logging.masked_logger import MaskedLogger
 from epfo_assistant.infrastructure.security.session_store import InMemorySessionStore
 from epfo_assistant.ui.main_window import MainWindow
@@ -20,14 +22,23 @@ def main() -> int:
     settings = load_settings()
     logger = MaskedLogger(log_dir=settings.log_dir)
     session_store = InMemorySessionStore()
-    _history_repo = SqliteHistoryRepository(db_path=settings.database_path)
+    history_repo = SqliteHistoryRepository(db_path=settings.database_path)
     dashboard_service = DashboardService(session_store=session_store)
+
     login_adapter = PlaywrightLoginAdapter()
     login_service = LoginService(
         login_adapter=login_adapter,
         session_store=session_store,
         logger=logger,
         epfo_config=settings.epfo,
+    )
+
+    excel_adapter = OpenPyxlExcelAdapter()
+    excel_mapping_service = ExcelMappingService(
+        excel_adapter=excel_adapter,
+        history_repo=history_repo,
+        dashboard_service=dashboard_service,
+        logger=logger,
     )
 
     app = QApplication(sys.argv)
@@ -38,6 +49,7 @@ def main() -> int:
         session_store=session_store,
         logger=logger,
         login_service=login_service,
+        excel_mapping_service=excel_mapping_service,
         app_title=settings.app_name,
     )
     window.show()

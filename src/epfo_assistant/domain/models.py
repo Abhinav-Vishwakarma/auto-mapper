@@ -14,6 +14,72 @@ class ValidationStatus(str, Enum):
     FAILED = "FAILED"
 
 
+class RowFilterMode(str, Enum):
+    """Filtering options applied to source Excel rows before mapping."""
+
+    EXCLUDE_ZERO_AND_BLANK = "exclude_zero_and_blank"
+    EXCLUDE_LE_ZERO = "exclude_le_zero"
+    NONE = "none"
+
+
+@dataclass(slots=True)
+class ColumnMappingRule:
+    """Maps one source Excel header to one target Excel header."""
+
+    source_column: str
+    target_column: str
+
+
+@dataclass(slots=True)
+class RowFilterRule:
+    """Filter rule applied to a selected source column."""
+
+    column_name: str = ""
+    mode: RowFilterMode = RowFilterMode.EXCLUDE_ZERO_AND_BLANK
+
+
+@dataclass(slots=True)
+class MappingProfile:
+    """Reusable saved column mapping and filter configuration."""
+
+    name: str
+    mappings: list[ColumnMappingRule] = field(default_factory=list)
+    filter_column: str = ""
+    filter_mode: RowFilterMode = RowFilterMode.EXCLUDE_ZERO_AND_BLANK
+
+
+@dataclass(slots=True)
+class ExcelSheetInfo:
+    """Metadata about an Excel workbook sheet and its detected headers."""
+
+    sheet_names: list[str]
+    selected_sheet: str
+    header_row: int
+    headers: list[str]
+
+
+@dataclass(slots=True)
+class ExcelMappingPreview:
+    """Preview of mapped & filtered rows formatted for Excel-grid display."""
+
+    target_headers: list[str]
+    rows: list[list[str]]
+    total_source_rows: int
+    matched_rows: int
+    discarded_rows: int
+    duplicate_uans_count: int = 0
+
+
+@dataclass(slots=True)
+class ExcelMappingResult:
+    """Summary of the generated UBR output workbook."""
+
+    output_path: str
+    rows_written: int
+    discarded_rows: int
+    duplicate_uans_count: int = 0
+
+
 @dataclass(slots=True)
 class SessionTokens:
     """In-memory EPFO session tokens. Never persisted to disk."""
