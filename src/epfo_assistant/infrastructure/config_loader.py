@@ -26,10 +26,11 @@ def load_settings(config_path: str | Path = "config/settings.json") -> AppSettin
         downloads_dir=raw.get("downloads_dir", "Downloads/ErrorFiles"),
         epfo=EpfoConfig(
             base_url=epfo_raw.get("base_url", "https://unifiedportal-emp.epfindia.gov.in"),
-            login_url=epfo_raw.get("login_url", ""),
+            login_url=epfo_raw.get("login_url", "https://unifiedportal-emp.epfindia.gov.in/epfo/"),
             upload_url=epfo_raw.get("upload_url", ""),
             error_download_url=epfo_raw.get("error_download_url", ""),
             get_aadhaar_info_url=epfo_raw.get("get_aadhaar_info_url", ""),
+            login_timeout_seconds=int(epfo_raw.get("login_timeout_seconds", 300)),
         ),
         ui=UiConfig(
             theme=ui_raw.get("theme", "office_light"),

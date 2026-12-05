@@ -16,7 +16,9 @@ from PySide6.QtWidgets import (
 )
 
 from epfo_assistant.application.dashboard_service import DashboardService
+from epfo_assistant.application.login_service import LoginService
 from epfo_assistant.domain.protocols import LoggerProtocol, SessionStoreProtocol
+from epfo_assistant.ui.tabs.login_tab import LoginTab
 from epfo_assistant.ui.tabs.placeholder_tab import WorkflowTabShell
 from epfo_assistant.ui.widgets.dashboard_bar import DashboardBar
 
@@ -91,12 +93,14 @@ class MainWindow(QMainWindow):
         dashboard_service: DashboardService,
         session_store: SessionStoreProtocol,
         logger: LoggerProtocol,
+        login_service: LoginService | None = None,
         app_title: str = "EPFO Processing Assistant",
     ) -> None:
         super().__init__()
         self._dashboard_service = dashboard_service
         self._session_store = session_store
         self._logger = logger
+        self._login_service = login_service
 
         self.setWindowTitle(app_title)
         self.resize(1200, 760)
@@ -139,14 +143,18 @@ class MainWindow(QMainWindow):
         workspace_layout.addWidget(self.tab_stack, stretch=1)
         root_layout.addWidget(workspace, stretch=1)
 
-        self._tabs: list[WorkflowTabShell] = []
-        for spec in DEFAULT_TABS:
+        self._tabs: list[QWidget] = []
+        for idx, spec in enumerate(DEFAULT_TABS):
             self.nav_list.addItem(spec.nav_label)
-            tab = WorkflowTabShell(
-                title=spec.title,
-                description=spec.description,
-                action_label=spec.action_label,
-            )
+            if idx == 0 and self._login_service is not None:
+                tab: QWidget = LoginTab(login_service=self._login_service)
+                tab.session_changed.connect(self.refresh_dashboard)
+            else:
+                tab = WorkflowTabShell(
+                    title=spec.title,
+                    description=spec.description,
+                    action_label=spec.action_label,
+                )
             self._tabs.append(tab)
             self.tab_stack.addWidget(tab)
 
@@ -159,7 +167,10 @@ class MainWindow(QMainWindow):
         self.dashboard_bar.update_state(self._dashboard_service.get_state())
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Clear all in-memory session tokens when the application exits."""
-        self._session_store.clear()
+        """Clear all in-memory session tokens and close browser on exit."""
+        if self._login_service is not None:
+            self._login_service.logout()
+        else:
+            self._session_store.clear()
         self._logger.info("Application closed; in-memory session cleared.")
         super().closeEvent(event)

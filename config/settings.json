@@ -6,10 +6,11 @@
   "downloads_dir": "Downloads/ErrorFiles",
   "epfo": {
     "base_url": "https://unifiedportal-emp.epfindia.gov.in",
-    "login_url": "",
+    "login_url": "https://unifiedportal-emp.epfindia.gov.in/epfo/",
     "upload_url": "",
     "error_download_url": "",
-    "get_aadhaar_info_url": ""
+    "get_aadhaar_info_url": "",
+    "login_timeout_seconds": 300
   },
   "ui": {
     "theme": "office_light",

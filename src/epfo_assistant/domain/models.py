@@ -57,10 +57,11 @@ class EpfoConfig:
     """EPFO portal endpoint configuration."""
 
     base_url: str = "https://unifiedportal-emp.epfindia.gov.in"
-    login_url: str = ""
+    login_url: str = "https://unifiedportal-emp.epfindia.gov.in/epfo/"
     upload_url: str = ""
     error_download_url: str = ""
     get_aadhaar_info_url: str = ""
+    login_timeout_seconds: int = 300
 
 
 @dataclass(slots=True)
