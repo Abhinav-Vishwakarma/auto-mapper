@@ -1,0 +1,20 @@
+{
+  "app_name": "EPFO Processing Assistant",
+  "version": "0.1.0",
+  "database_path": "data/epfo_assistant.db",
+  "log_dir": "logs",
+  "downloads_dir": "Downloads/ErrorFiles",
+  "epfo": {
+    "base_url": "https://unifiedportal-emp.epfindia.gov.in",
+    "login_url": "",
+    "upload_url": "",
+    "error_download_url": "",
+    "get_aadhaar_info_url": ""
+  },
+  "ui": {
+    "theme": "office_light",
+    "font_family": "Segoe UI",
+    "base_font_size_pt": 12,
+    "button_font_size_pt": 13
+  }
+}

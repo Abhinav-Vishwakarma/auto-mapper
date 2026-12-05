@@ -1,0 +1,26 @@
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Local data, logs, and outputs
+logs/
+*.log
+*.db
+*.sqlite
+*.sqlite3
+Downloads/
+*.xlsx
+*.txt
+!requirements*.txt
+
+# Environment & IDE
+.env
+.vscode/
+.idea/
