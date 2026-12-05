@@ -331,7 +331,10 @@ class ExcelMappingTab(QWidget):
 
         map_scroll = QScrollArea()
         map_scroll.setWidgetResizable(True)
+        map_scroll.setMinimumHeight(180)
+        map_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         map_scroll_content = QWidget()
+        map_scroll_content.setStyleSheet("background-color: #FAF9F8;")
         self.mappings_layout = QVBoxLayout(map_scroll_content)
         self.mappings_layout.setContentsMargins(6, 6, 6, 6)
         self.mappings_layout.setSpacing(4)
@@ -363,7 +366,10 @@ class ExcelMappingTab(QWidget):
 
         def_scroll = QScrollArea()
         def_scroll.setWidgetResizable(True)
+        def_scroll.setMinimumHeight(150)
+        def_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         def_scroll_content = QWidget()
+        def_scroll_content.setStyleSheet("background-color: #FAF9F8;")
         self.defaults_layout = QVBoxLayout(def_scroll_content)
         self.defaults_layout.setContentsMargins(6, 6, 6, 6)
         self.defaults_layout.setSpacing(4)
@@ -399,14 +405,17 @@ class ExcelMappingTab(QWidget):
 
         self.preview_table = QTableWidget()
         self.preview_table.setAlternatingRowColors(True)
-        self.preview_table.setMinimumHeight(210)
+        self.preview_table.setMinimumHeight(320)
+        self.preview_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.preview_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.preview_table.setEditTriggers(
             QAbstractItemView.EditTrigger.DoubleClicked
             | QAbstractItemView.EditTrigger.EditKeyPressed
             | QAbstractItemView.EditTrigger.AnyKeyPressed
         )
         self.preview_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
-        self.preview_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.preview_table.horizontalHeader().setMinimumSectionSize(110)
+        self.preview_table.verticalHeader().setDefaultSectionSize(32)
         self.preview_table.setStyleSheet(
             "QTableWidget { background-color: #FFFFFF; gridline-color: #D2D0CE; font-size: 11pt; }"
             "QHeaderView::section { background-color: #F3F2F1; font-weight: 700; padding: 6px; border: 1px solid #D2D0CE; }"
@@ -414,7 +423,7 @@ class ExcelMappingTab(QWidget):
         preview_layout.addWidget(self.preview_table, stretch=1)
 
         splitter.addWidget(preview_panel)
-        splitter.setSizes([230, 320])
+        splitter.setSizes([250, 380])
         main_layout.addWidget(splitter, stretch=1)
 
         outer.addWidget(card)
@@ -676,6 +685,7 @@ class ExcelMappingTab(QWidget):
         for r_idx, row_vals in enumerate(preview.rows):
             for c_idx, val in enumerate(row_vals):
                 self.preview_table.setItem(r_idx, c_idx, QTableWidgetItem(val))
+        self.preview_table.resizeColumnsToContents()
 
         dup_note = (
             f" | Duplicate UANs: {preview.duplicate_uans_count}"

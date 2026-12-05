@@ -110,8 +110,8 @@ class MainWindow(QMainWindow):
         self.last_mapped_excel_path: str = ""
 
         self.setWindowTitle(app_title)
-        self.resize(1200, 760)
-        self.setMinimumSize(980, 640)
+        self.resize(1280, 860)
+        self.setMinimumSize(1024, 700)
 
         root = QWidget()
         self.setCentralWidget(root)

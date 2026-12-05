@@ -122,6 +122,44 @@ QScrollArea {
     border-radius: 6px;
 }
 
+QScrollArea > QWidget > QWidget {
+    background-color: #FAF9F8;
+}
+
+QScrollBar:vertical {
+    background: #F3F2F1;
+    width: 12px;
+    margin: 0px;
+    border-radius: 6px;
+}
+
+QScrollBar::handle:vertical {
+    background: #C8C6C4;
+    min-height: 28px;
+    border-radius: 6px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: #8A8886;
+}
+
+QScrollBar:horizontal {
+    background: #F3F2F1;
+    height: 12px;
+    margin: 0px;
+    border-radius: 6px;
+}
+
+QScrollBar::handle:horizontal {
+    background: #C8C6C4;
+    min-width: 28px;
+    border-radius: 6px;
+}
+
+QScrollBar::handle:horizontal:hover {
+    background: #8A8886;
+}
+
 QTabWidget::pane {
     border: 1px solid #E1DFDD;
     border-radius: 6px;
