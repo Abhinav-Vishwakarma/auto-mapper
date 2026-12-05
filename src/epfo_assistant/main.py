@@ -63,6 +63,7 @@ def main() -> int:
     )
 
     app = QApplication(sys.argv)
+    app.setStyle("Fusion")
     app.setStyleSheet(OFFICE_LIGHT_QSS)
 
     window = MainWindow(

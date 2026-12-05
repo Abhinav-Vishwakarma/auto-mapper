@@ -2,8 +2,9 @@
 
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Callable, Optional, TypeVar
 
 from playwright.sync_api import (
     Browser,
@@ -13,6 +14,8 @@ from playwright.sync_api import (
     Playwright,
     sync_playwright,
 )
+
+_T = TypeVar("_T")
 
 from epfo_assistant.domain.exceptions import EpfoAssistantError, NetworkRecoveryError
 from epfo_assistant.domain.models import SessionTokens
@@ -61,10 +64,15 @@ class PlaywrightLoginAdapter:
     """Launches visible Chromium for manual Captcha/OTP login and keeps context alive."""
 
     def __init__(self) -> None:
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="epfo_playwright")
         self._playwright: Optional[Playwright] = None
         self._browser: Optional[Browser] = None
         self._context: Optional[BrowserContext] = None
         self._page: Optional[Page] = None
+
+    def run_on_playwright_thread(self, fn: Callable[[], _T]) -> _T:
+        """Execute all Playwright sync API calls on the single dedicated browser thread."""
+        return self._executor.submit(fn).result()
 
     @property
     def active_page(self) -> Optional[Page]:
@@ -78,7 +86,7 @@ class PlaywrightLoginAdapter:
 
     def is_browser_open(self) -> bool:
         """Return True if the browser and page are currently open."""
-        return bool(self._browser and self._browser.is_connected() and self._page and not self._page.is_closed())
+        return bool(self._browser and self._page)
 
     def launch_and_wait_for_login(
         self,
@@ -86,7 +94,16 @@ class PlaywrightLoginAdapter:
         timeout_seconds: int = 300,
     ) -> SessionTokens:
         """Open EPFO portal visibly, wait for user login, and capture session tokens."""
-        self.close()
+        return self.run_on_playwright_thread(
+            lambda: self._launch_and_wait_impl(login_url, timeout_seconds)
+        )
+
+    def _launch_and_wait_impl(
+        self,
+        login_url: str,
+        timeout_seconds: int = 300,
+    ) -> SessionTokens:
+        self._close_impl()
         try:
             self._playwright = sync_playwright().start()
             self._browser = self._playwright.chromium.launch(headless=False)
@@ -97,7 +114,7 @@ class PlaywrightLoginAdapter:
             deadline = time.monotonic() + max(30, timeout_seconds)
             while time.monotonic() < deadline:
                 if self._page.is_closed() or not self._browser.is_connected():
-                    self.close()
+                    self._close_impl()
                     raise EpfoAssistantError(
                         user_message="Browser was closed before login completed. Please click Login to try again."
                     )
@@ -108,14 +125,14 @@ class PlaywrightLoginAdapter:
 
                 time.sleep(0.5)
 
-            self.close()
+            self._close_impl()
             raise EpfoAssistantError(
                 user_message="Login timed out. Please click Login and complete Captcha and OTP within 5 minutes."
             )
         except EpfoAssistantError:
             raise
         except PlaywrightError as exc:
-            self.close()
+            self._close_impl()
             raise NetworkRecoveryError(
                 user_message="Unable to open the EPFO portal. Please check your internet connection and try again.",
                 detail=str(exc),
@@ -149,6 +166,15 @@ class PlaywrightLoginAdapter:
         )
 
     def close(self) -> None:
+        """Close the Playwright browser on its dedicated thread."""
+        if self._playwright is None and self._browser is None:
+            return
+        try:
+            self.run_on_playwright_thread(self._close_impl)
+        except Exception:
+            self._close_impl()
+
+    def _close_impl(self) -> None:
         """Close the Playwright browser and release resources."""
         for obj in (self._page, self._context, self._browser):
             if obj is not None:

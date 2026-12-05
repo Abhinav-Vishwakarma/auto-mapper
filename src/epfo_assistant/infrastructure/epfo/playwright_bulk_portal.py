@@ -27,7 +27,7 @@ class PlaywrightBulkPortalAdapter:
 
     def _require_page(self) -> Page:
         page = self._login_adapter.active_page
-        if page is None or not self._login_adapter.is_browser_open():
+        if page is None or page.is_closed():
             raise SessionExpiredError(detail="Playwright browser is not open.")
         html = page.content()
         if not is_post_login_html(html) and "bulkMemberRegistration" not in page.url:
@@ -89,6 +89,17 @@ class PlaywrightBulkPortalAdapter:
         return error_path, deleted
 
     def upload_and_process(
+        self,
+        txt_path: str,
+        downloads_dir: str,
+        auto_delete: bool = True,
+        timeout_seconds: int = 120,
+    ) -> BulkUploadResult:
+        return self._login_adapter.run_on_playwright_thread(
+            lambda: self._upload_and_process_impl(txt_path, downloads_dir, auto_delete, timeout_seconds)
+        )
+
+    def _upload_and_process_impl(
         self,
         txt_path: str,
         downloads_dir: str,
@@ -157,6 +168,15 @@ class PlaywrightBulkPortalAdapter:
             ) from exc
 
     def download_latest_error_file(
+        self,
+        downloads_dir: str,
+        auto_delete: bool = True,
+    ) -> Optional[str]:
+        return self._login_adapter.run_on_playwright_thread(
+            lambda: self._download_latest_error_impl(downloads_dir, auto_delete)
+        )
+
+    def _download_latest_error_impl(
         self,
         downloads_dir: str,
         auto_delete: bool = True,

@@ -18,6 +18,31 @@ QLabel {
     background-color: transparent;
 }
 
+QDialog, QMessageBox {
+    background-color: #FFFFFF;
+    color: #201F1E;
+}
+
+QMessageBox QLabel {
+    color: #201F1E;
+    font-size: 11.5pt;
+}
+
+QMessageBox QPushButton {
+    background-color: #0F6CBD;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 5px;
+    padding: 6px 20px;
+    min-width: 80px;
+    min-height: 32px;
+    font-weight: 600;
+}
+
+QMessageBox QPushButton:hover {
+    background-color: #115EA3;
+}
+
 /* Left Sidebar */
 QFrame#Sidebar {
     background-color: #FFFFFF;
