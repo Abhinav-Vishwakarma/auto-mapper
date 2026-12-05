@@ -225,7 +225,13 @@ class ExcelMappingTab(QWidget):
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(10)
+        outer.setSpacing(0)
+
+        page_scroll = QScrollArea()
+        page_scroll.setWidgetResizable(True)
+        page_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        page_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        page_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
         card = QFrame()
         card.setObjectName("ContentCard")
@@ -310,9 +316,11 @@ class ExcelMappingTab(QWidget):
         main_layout.addLayout(controls_row)
 
         # Splitter between (Mapping/Defaults Tabs) and (Editable Excel Preview Table)
-        splitter = QSplitter(Qt.Orientation.Vertical)
+        self.splitter = QSplitter(Qt.Orientation.Vertical)
+        self.splitter.setHandleWidth(8)
+        self.splitter.setChildrenCollapsible(True)
 
-        config_tabs = QTabWidget()
+        self.config_tabs = QTabWidget()
 
         # Sub-tab 1: Column Mapping
         mapping_page = QWidget()
@@ -331,7 +339,7 @@ class ExcelMappingTab(QWidget):
 
         map_scroll = QScrollArea()
         map_scroll.setWidgetResizable(True)
-        map_scroll.setMinimumHeight(180)
+        map_scroll.setMinimumHeight(140)
         map_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         map_scroll_content = QWidget()
         map_scroll_content.setStyleSheet("background-color: #FAF9F8;")
@@ -341,7 +349,7 @@ class ExcelMappingTab(QWidget):
         self.mappings_layout.addStretch()
         map_scroll.setWidget(map_scroll_content)
         mapping_page_layout.addWidget(map_scroll)
-        config_tabs.addTab(mapping_page, "Column Mapping")
+        self.config_tabs.addTab(mapping_page, "Column Mapping")
 
         # Sub-tab 2: Default Values & Auto Rules
         defaults_page = QWidget()
@@ -366,7 +374,7 @@ class ExcelMappingTab(QWidget):
 
         def_scroll = QScrollArea()
         def_scroll.setWidgetResizable(True)
-        def_scroll.setMinimumHeight(150)
+        def_scroll.setMinimumHeight(140)
         def_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         def_scroll_content = QWidget()
         def_scroll_content.setStyleSheet("background-color: #FAF9F8;")
@@ -376,9 +384,9 @@ class ExcelMappingTab(QWidget):
         self.defaults_layout.addStretch()
         def_scroll.setWidget(def_scroll_content)
         defaults_layout.addWidget(def_scroll)
-        config_tabs.addTab(defaults_page, "Default Values && Auto Rules")
+        self.config_tabs.addTab(defaults_page, "Default Values && Auto Rules")
 
-        splitter.addWidget(config_tabs)
+        self.splitter.addWidget(self.config_tabs)
 
         # Bottom panel: Action Bar + Editable Excel Preview Grid
         preview_panel = QWidget()
@@ -390,6 +398,12 @@ class ExcelMappingTab(QWidget):
         self.preview_btn = SecondaryActionButton("Preview Data")
         self.preview_btn.clicked.connect(self._on_preview_clicked)
         preview_bar.addWidget(self.preview_btn)
+
+        self.toggle_mapping_btn = QPushButton("Collapse Mapping")
+        self.toggle_mapping_btn.setObjectName("CompactButton")
+        self.toggle_mapping_btn.setCheckable(True)
+        self.toggle_mapping_btn.toggled.connect(self._on_toggle_mapping)
+        preview_bar.addWidget(self.toggle_mapping_btn)
 
         self.summary_label = QLabel(
             "Select From and To files, map columns, and click Preview Data. (Double-click any cell to edit)"
@@ -422,15 +436,20 @@ class ExcelMappingTab(QWidget):
         )
         preview_layout.addWidget(self.preview_table, stretch=1)
 
-        splitter.addWidget(preview_panel)
-        splitter.setSizes([250, 380])
-        main_layout.addWidget(splitter, stretch=1)
+        self.splitter.addWidget(preview_panel)
+        self.splitter.setSizes([240, 380])
+        main_layout.addWidget(self.splitter, stretch=1)
 
-        outer.addWidget(card)
+        page_scroll.setWidget(card)
+        outer.addWidget(page_scroll)
 
         self._refresh_profiles_dropdown()
         for _ in range(3):
             self._add_mapping_row()
+
+    def _on_toggle_mapping(self, collapsed: bool) -> None:
+        self.config_tabs.setVisible(not collapsed)
+        self.toggle_mapping_btn.setText("Expand Mapping" if collapsed else "Collapse Mapping")
 
     def _run_async(
         self,

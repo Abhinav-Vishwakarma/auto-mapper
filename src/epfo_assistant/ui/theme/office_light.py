@@ -160,6 +160,17 @@ QScrollBar::handle:horizontal:hover {
     background: #8A8886;
 }
 
+QSplitter::handle:vertical {
+    background-color: #E1DFDD;
+    height: 8px;
+    margin: 4px 0px;
+    border-radius: 4px;
+}
+
+QSplitter::handle:vertical:hover {
+    background-color: #0F6CBD;
+}
+
 QTabWidget::pane {
     border: 1px solid #E1DFDD;
     border-radius: 6px;
