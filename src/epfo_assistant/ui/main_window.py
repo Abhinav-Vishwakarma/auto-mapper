@@ -17,15 +17,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from epfo_assistant.application.bulk_portal_service import BulkPortalService
 from epfo_assistant.application.dashboard_service import DashboardService
 from epfo_assistant.application.excel_mapping_service import ExcelMappingService
 from epfo_assistant.application.login_service import LoginService
 from epfo_assistant.application.txt_processor_service import TxtProcessorService
 from epfo_assistant.domain.protocols import LoggerProtocol, SessionStoreProtocol
+from epfo_assistant.ui.tabs.download_errors_tab import DownloadErrorsTab
 from epfo_assistant.ui.tabs.excel_mapping_tab import ExcelMappingTab
 from epfo_assistant.ui.tabs.login_tab import LoginTab
 from epfo_assistant.ui.tabs.placeholder_tab import WorkflowTabShell
 from epfo_assistant.ui.tabs.txt_processor_tab import TxtProcessorTab
+from epfo_assistant.ui.tabs.upload_file_tab import UploadFileTab
 from epfo_assistant.ui.widgets.dashboard_bar import DashboardBar
 
 
@@ -102,6 +105,7 @@ class MainWindow(QMainWindow):
         login_service: LoginService | None = None,
         excel_mapping_service: ExcelMappingService | None = None,
         txt_processor_service: TxtProcessorService | None = None,
+        bulk_portal_service: BulkPortalService | None = None,
         app_title: str = "EPFO Processing Assistant",
     ) -> None:
         super().__init__()
@@ -111,8 +115,10 @@ class MainWindow(QMainWindow):
         self._login_service = login_service
         self._excel_mapping_service = excel_mapping_service
         self._txt_processor_service = txt_processor_service
+        self._bulk_portal_service = bulk_portal_service
         self.last_mapped_excel_path: str = ""
         self.last_processed_txt_path: str = ""
+        self.last_error_file_path: str = ""
 
         self.setWindowTitle(app_title)
         self.resize(1280, 860)
@@ -170,6 +176,14 @@ class MainWindow(QMainWindow):
                 tab = TxtProcessorTab(service=self._txt_processor_service)
                 tab.txt_completed.connect(self._on_txt_completed)
                 tab.status_changed.connect(self.set_status)
+            elif idx == 3 and self._bulk_portal_service is not None:
+                tab = UploadFileTab(service=self._bulk_portal_service)
+                tab.error_file_downloaded.connect(self._on_error_file_downloaded)
+                tab.status_changed.connect(self.set_status)
+            elif idx == 4 and self._bulk_portal_service is not None:
+                tab = DownloadErrorsTab(service=self._bulk_portal_service)
+                tab.error_file_selected.connect(self._on_error_file_downloaded)
+                tab.status_changed.connect(self.set_status)
             else:
                 tab = WorkflowTabShell(
                     title=spec.title,
@@ -212,9 +226,19 @@ class MainWindow(QMainWindow):
         self.nav_list.setCurrentRow(2)
 
     def _on_txt_completed(self, output_path: str) -> None:
-        """Store Processed_File.txt path and advance to Step 4 (Upload File)."""
+        """Store Processed_File.txt path, pre-load Step 4, and advance to Step 4."""
         self.last_processed_txt_path = output_path
+        upload_tab = self.tab_stack.widget(3)
+        if isinstance(upload_tab, UploadFileTab):
+            upload_tab.load_txt_file(output_path)
         self.nav_list.setCurrentRow(3)
+
+    def _on_error_file_downloaded(self, error_path: str) -> None:
+        """Refresh Step 5 file list and store latest error file path for Step 6."""
+        self.last_error_file_path = error_path
+        dl_tab = self.tab_stack.widget(4)
+        if isinstance(dl_tab, DownloadErrorsTab):
+            dl_tab.refresh_files()
 
     def refresh_dashboard(self) -> None:
         """Sync the DashboardBar with the latest DashboardService state."""

@@ -2,7 +2,7 @@
 
 from typing import Optional, Protocol
 
-from epfo_assistant.domain.models import FileHistoryEntry, SessionTokens
+from epfo_assistant.domain.models import BulkUploadResult, FileHistoryEntry, SessionTokens
 
 
 class SessionStoreProtocol(Protocol):
@@ -89,3 +89,21 @@ class TxtProcessorAdapterProtocol(Protocol):
     def write_csv_rows(self, output_path: str, rows: list[list[str]], encoding: str = "utf-8") -> None: ...
 
     def write_txt_lines(self, output_path: str, lines: list[str], encoding: str = "utf-8") -> None: ...
+
+
+class EpfoBulkPortalProtocol(Protocol):
+    """Port for EPFO bulkMemberRegistration upload, error download, and activity delete."""
+
+    def upload_and_process(
+        self,
+        txt_path: str,
+        downloads_dir: str,
+        auto_delete: bool = True,
+        timeout_seconds: int = 120,
+    ) -> BulkUploadResult: ...
+
+    def download_latest_error_file(
+        self,
+        downloads_dir: str,
+        auto_delete: bool = True,
+    ) -> Optional[str]: ...

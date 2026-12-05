@@ -118,6 +118,16 @@ class TxtProcessResult:
 
 
 @dataclass(slots=True)
+class BulkUploadResult:
+    """Outcome of EPFO bulkMemberRegistration upload, error download, and portal delete."""
+
+    status: str  # "completed", "completed_with_errors", "failed"
+    message: str
+    error_file_path: Optional[str] = None
+    deleted_on_portal: bool = False
+
+
+@dataclass(slots=True)
 class SessionTokens:
     """In-memory EPFO session tokens. Never persisted to disk."""
 

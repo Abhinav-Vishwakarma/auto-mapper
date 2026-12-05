@@ -661,7 +661,13 @@ class ExcelMappingTab(QWidget):
 
     def _collect_filter_rule(self) -> RowFilterRule:
         col = str(self.filter_col_combo.currentData() or "")
-        mode = self.filter_mode_combo.currentData() or RowFilterMode.EXCLUDE_ZERO_AND_BLANK
+        raw_mode = self.filter_mode_combo.currentData()
+        if isinstance(raw_mode, RowFilterMode):
+            mode = raw_mode
+        elif isinstance(raw_mode, str) and raw_mode:
+            mode = RowFilterMode(raw_mode)
+        else:
+            mode = RowFilterMode.EXCLUDE_ZERO_AND_BLANK
         return RowFilterRule(column_name=col, mode=mode)
 
     def _on_preview_clicked(self) -> None:
@@ -822,6 +828,11 @@ class ExcelMappingTab(QWidget):
             idx = self.profile_combo.findData(profile.name)
             if idx >= 0:
                 self.profile_combo.setCurrentIndex(idx)
+            QMessageBox.information(
+                self,
+                "Mapping Saved",
+                f"Saved mapping profile '{profile.name}' ({len(rules)} column(s)).",
+            )
         except Exception as exc:
             show_friendly_error(self, "Save Failed", exc)
 
