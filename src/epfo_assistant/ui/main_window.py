@@ -1,0 +1,165 @@
+"""Main application window with left sidebar navigation and persistent dashboard."""
+
+from dataclasses import dataclass
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QCloseEvent
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QMainWindow,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from epfo_assistant.application.dashboard_service import DashboardService
+from epfo_assistant.domain.protocols import LoggerProtocol, SessionStoreProtocol
+from epfo_assistant.ui.tabs.placeholder_tab import WorkflowTabShell
+from epfo_assistant.ui.widgets.dashboard_bar import DashboardBar
+
+
+@dataclass(frozen=True, slots=True)
+class TabSpec:
+    """Definition of a sidebar navigation entry and its tab shell."""
+
+    nav_label: str
+    title: str
+    description: str
+    action_label: str
+
+
+DEFAULT_TABS: tuple[TabSpec, ...] = (
+    TabSpec(
+        nav_label="1. Login",
+        title="Step 1: Login to EPFO Portal",
+        description="Click Login to open the EPFO portal. Enter your username, password, captcha, and OTP in the browser window.",
+        action_label="Login",
+    ),
+    TabSpec(
+        nav_label="2. Excel Mapping",
+        title="Step 2: Excel Mapping",
+        description="Select your Source Excel and Target Excel files, map columns, and generate Mapped_Output.xlsx.",
+        action_label="Select File",
+    ),
+    TabSpec(
+        nav_label="3. TXT Processor",
+        title="Step 3: TXT / CSV Processor",
+        description="Upload your CSV or TXT file, remove header lines, convert separators to #~#, and preview before saving.",
+        action_label="Process",
+    ),
+    TabSpec(
+        nav_label="4. Upload File",
+        title="Step 4: Upload File to EPFO",
+        description="Upload Processed_File.txt to the EPFO portal using your active session.",
+        action_label="Upload",
+    ),
+    TabSpec(
+        nav_label="5. Download Errors",
+        title="Step 5: Download Error File",
+        description="Automatically download the error TXT file from the EPFO portal into Downloads/ErrorFiles.",
+        action_label="Download",
+    ),
+    TabSpec(
+        nav_label="6. Error Analysis",
+        title="Step 6: Error Analysis & Merge",
+        description="Analyze downloaded error TXT files, generate Errors.xlsx, and merge with Master Excel into Error_Review.xlsx.",
+        action_label="Process",
+    ),
+    TabSpec(
+        nav_label="7. UAN Validation",
+        title="Step 7: UAN Validation & Correction",
+        description="Validate UAN records using your active EPFO session, review differences side-by-side, and revalidate.",
+        action_label="Validate",
+    ),
+    TabSpec(
+        nav_label="8. Final Export",
+        title="Step 8: Final Export",
+        description="Export the verified and validated records to Final_Validated.xlsx.",
+        action_label="Export",
+    ),
+)
+
+
+class MainWindow(QMainWindow):
+    """Primary desktop shell for EPFO Processing Assistant."""
+
+    def __init__(
+        self,
+        dashboard_service: DashboardService,
+        session_store: SessionStoreProtocol,
+        logger: LoggerProtocol,
+        app_title: str = "EPFO Processing Assistant",
+    ) -> None:
+        super().__init__()
+        self._dashboard_service = dashboard_service
+        self._session_store = session_store
+        self._logger = logger
+
+        self.setWindowTitle(app_title)
+        self.resize(1200, 760)
+        self.setMinimumSize(980, 640)
+
+        root = QWidget()
+        self.setCentralWidget(root)
+        root_layout = QHBoxLayout(root)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        # Left Sidebar
+        sidebar = QFrame()
+        sidebar.setObjectName("Sidebar")
+        sidebar.setFixedWidth(250)
+        sidebar_layout = QVBoxLayout(sidebar)
+        sidebar_layout.setContentsMargins(0, 0, 0, 0)
+        sidebar_layout.setSpacing(0)
+
+        title_label = QLabel("EPFO Assistant")
+        title_label.setObjectName("AppTitle")
+        title_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        sidebar_layout.addWidget(title_label)
+
+        self.nav_list = QListWidget()
+        self.nav_list.setObjectName("NavList")
+        sidebar_layout.addWidget(self.nav_list)
+        root_layout.addWidget(sidebar)
+
+        # Right Workspace (Dashboard + Stacked Tabs)
+        workspace = QWidget()
+        workspace_layout = QVBoxLayout(workspace)
+        workspace_layout.setContentsMargins(18, 16, 18, 18)
+        workspace_layout.setSpacing(16)
+
+        self.dashboard_bar = DashboardBar()
+        workspace_layout.addWidget(self.dashboard_bar)
+
+        self.tab_stack = QStackedWidget()
+        workspace_layout.addWidget(self.tab_stack, stretch=1)
+        root_layout.addWidget(workspace, stretch=1)
+
+        self._tabs: list[WorkflowTabShell] = []
+        for spec in DEFAULT_TABS:
+            self.nav_list.addItem(spec.nav_label)
+            tab = WorkflowTabShell(
+                title=spec.title,
+                description=spec.description,
+                action_label=spec.action_label,
+            )
+            self._tabs.append(tab)
+            self.tab_stack.addWidget(tab)
+
+        self.nav_list.currentRowChanged.connect(self.tab_stack.setCurrentIndex)
+        self.nav_list.setCurrentRow(0)
+        self.refresh_dashboard()
+
+    def refresh_dashboard(self) -> None:
+        """Sync the DashboardBar with the latest DashboardService state."""
+        self.dashboard_bar.update_state(self._dashboard_service.get_state())
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Clear all in-memory session tokens when the application exits."""
+        self._session_store.clear()
+        self._logger.info("Application closed; in-memory session cleared.")
+        super().closeEvent(event)
