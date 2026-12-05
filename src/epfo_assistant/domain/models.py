@@ -83,6 +83,41 @@ class ExcelMappingResult:
 
 
 @dataclass(slots=True)
+class TxtProcessOptions:
+    """Options controlling Excel/CSV -> #~# TXT conversion."""
+
+    remove_header_mode: str = "auto"  # "auto" or "count"
+    header_lines_count: int = 1
+    separator: str = "#~#"
+    encoding: str = "utf-8"
+    save_intermediate_csv: bool = False
+
+
+@dataclass(slots=True)
+class TxtProcessPreview:
+    """Preview of processed #~# TXT lines before saving."""
+
+    lines: list[str]
+    removed_header_lines: int
+    encoding: str
+
+    @property
+    def preview_text(self) -> str:
+        """Return joined text with zero trailing whitespace or trailing blank lines."""
+        return "\n".join(self.lines)
+
+
+@dataclass(slots=True)
+class TxtProcessResult:
+    """Summary of the saved Processed_File.txt (and optional intermediate CSV)."""
+
+    output_path: str
+    line_count: int
+    removed_header_lines: int
+    csv_path: Optional[str] = None
+
+
+@dataclass(slots=True)
 class SessionTokens:
     """In-memory EPFO session tokens. Never persisted to disk."""
 

@@ -458,10 +458,13 @@ class ExcelMappingTab(QWidget):
         on_success: Callable[[Any], None],
     ) -> None:
         self._set_busy(True, status_text)
-        self._active_thread = QThread(self)
-        self._active_worker = _TaskWorker(fn)
-        self._active_worker.moveToThread(self._active_thread)
-        self._active_thread.started.connect(self._active_worker.run)
+        thread = QThread()
+        worker = _TaskWorker(fn)
+        worker.moveToThread(thread)
+        self._active_thread = thread
+        self._active_worker = worker
+
+        thread.started.connect(worker.run)
 
         def _ok(result: Any) -> None:
             self._set_busy(False, "Ready")
@@ -471,12 +474,12 @@ class ExcelMappingTab(QWidget):
             self._set_busy(False, "Ready")
             show_friendly_error(self, "Operation Failed", exc)
 
-        self._active_worker.finished_ok.connect(_ok)
-        self._active_worker.failed.connect(_err)
-        self._active_worker.finished_ok.connect(self._active_thread.quit)
-        self._active_worker.failed.connect(self._active_thread.quit)
-        self._active_thread.finished.connect(self._cleanup_worker)
-        self._active_thread.start()
+        worker.finished_ok.connect(_ok, Qt.ConnectionType.QueuedConnection)
+        worker.failed.connect(_err, Qt.ConnectionType.QueuedConnection)
+        worker.finished_ok.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        thread.finished.connect(self._cleanup_worker, Qt.ConnectionType.QueuedConnection)
+        thread.start()
 
     def _cleanup_worker(self) -> None:
         if self._active_worker is not None:

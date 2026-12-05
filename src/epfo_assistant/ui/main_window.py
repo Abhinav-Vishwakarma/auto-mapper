@@ -20,10 +20,12 @@ from PySide6.QtWidgets import (
 from epfo_assistant.application.dashboard_service import DashboardService
 from epfo_assistant.application.excel_mapping_service import ExcelMappingService
 from epfo_assistant.application.login_service import LoginService
+from epfo_assistant.application.txt_processor_service import TxtProcessorService
 from epfo_assistant.domain.protocols import LoggerProtocol, SessionStoreProtocol
 from epfo_assistant.ui.tabs.excel_mapping_tab import ExcelMappingTab
 from epfo_assistant.ui.tabs.login_tab import LoginTab
 from epfo_assistant.ui.tabs.placeholder_tab import WorkflowTabShell
+from epfo_assistant.ui.tabs.txt_processor_tab import TxtProcessorTab
 from epfo_assistant.ui.widgets.dashboard_bar import DashboardBar
 
 
@@ -99,6 +101,7 @@ class MainWindow(QMainWindow):
         logger: LoggerProtocol,
         login_service: LoginService | None = None,
         excel_mapping_service: ExcelMappingService | None = None,
+        txt_processor_service: TxtProcessorService | None = None,
         app_title: str = "EPFO Processing Assistant",
     ) -> None:
         super().__init__()
@@ -107,7 +110,9 @@ class MainWindow(QMainWindow):
         self._logger = logger
         self._login_service = login_service
         self._excel_mapping_service = excel_mapping_service
+        self._txt_processor_service = txt_processor_service
         self.last_mapped_excel_path: str = ""
+        self.last_processed_txt_path: str = ""
 
         self.setWindowTitle(app_title)
         self.resize(1280, 860)
@@ -161,6 +166,10 @@ class MainWindow(QMainWindow):
                 tab.records_updated.connect(self.refresh_dashboard)
                 tab.mapping_completed.connect(self._on_mapping_completed)
                 tab.status_changed.connect(self.set_status)
+            elif idx == 2 and self._txt_processor_service is not None:
+                tab = TxtProcessorTab(service=self._txt_processor_service)
+                tab.txt_completed.connect(self._on_txt_completed)
+                tab.status_changed.connect(self.set_status)
             else:
                 tab = WorkflowTabShell(
                     title=spec.title,
@@ -195,9 +204,17 @@ class MainWindow(QMainWindow):
             self._status_progress.setVisible(False)
 
     def _on_mapping_completed(self, output_path: str) -> None:
-        """Store the UBR output path and advance to Step 3 (TXT Processor)."""
+        """Store the UBR output path, pre-load Step 3, and advance to Step 3."""
         self.last_mapped_excel_path = output_path
+        txt_tab = self.tab_stack.widget(2)
+        if isinstance(txt_tab, TxtProcessorTab):
+            txt_tab.load_input_file(output_path)
         self.nav_list.setCurrentRow(2)
+
+    def _on_txt_completed(self, output_path: str) -> None:
+        """Store Processed_File.txt path and advance to Step 4 (Upload File)."""
+        self.last_processed_txt_path = output_path
+        self.nav_list.setCurrentRow(3)
 
     def refresh_dashboard(self) -> None:
         """Sync the DashboardBar with the latest DashboardService state."""

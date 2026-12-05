@@ -79,3 +79,13 @@ class ExcelAdapterProtocol(Protocol):
         target_headers: list[str],
         mapped_rows: list[list[str]],
     ) -> None: ...
+
+
+class TxtProcessorAdapterProtocol(Protocol):
+    """Port for reading Excel/CSV/TXT rows and writing #~# delimited TXT files."""
+
+    def read_csv_or_txt_rows(self, file_path: str, encoding: str = "utf-8") -> list[list[str]]: ...
+
+    def write_csv_rows(self, output_path: str, rows: list[list[str]], encoding: str = "utf-8") -> None: ...
+
+    def write_txt_lines(self, output_path: str, lines: list[str], encoding: str = "utf-8") -> None: ...
