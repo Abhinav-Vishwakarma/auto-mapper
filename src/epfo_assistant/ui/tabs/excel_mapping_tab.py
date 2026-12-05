@@ -1,11 +1,12 @@
-"""Module 2: Excel Mapping tab with dropdown partial mapping, filtering, profiles, and Excel preview."""
+"""Module 2: Excel Mapping tab with dropdown mapping, defaults, EPFO rules, and editable grid."""
 
 from pathlib import Path
-from typing import Optional
+from typing import Any, Callable, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QObject, QThread, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -14,10 +15,13 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QSplitter,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -39,6 +43,23 @@ from epfo_assistant.ui.widgets.common import (
 )
 
 
+class _TaskWorker(QObject):
+    """Runs file I/O or preview generation off the Qt UI thread."""
+
+    finished_ok = Signal(object)
+    failed = Signal(object)
+
+    def __init__(self, fn: Callable[[], Any]) -> None:
+        super().__init__()
+        self._fn = fn
+
+    def run(self) -> None:
+        try:
+            self.finished_ok.emit(self._fn())
+        except Exception as exc:
+            self.failed.emit(exc)
+
+
 class _MappingRowWidget(QWidget):
     """One Left (From) -> Right (To) column dropdown mapping row."""
 
@@ -54,11 +75,10 @@ class _MappingRowWidget(QWidget):
     ) -> None:
         super().__init__(parent)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 2, 0, 2)
+        layout.setContentsMargins(2, 2, 2, 2)
         layout.setSpacing(10)
 
         self.source_combo = QComboBox()
-        self.source_combo.setMinimumHeight(34)
         self.source_combo.addItem("-- Select From Column --", "")
         for h in source_headers:
             self.source_combo.addItem(h, h)
@@ -73,7 +93,6 @@ class _MappingRowWidget(QWidget):
         arrow.setStyleSheet("font-size: 14pt; font-weight: 700; color: #0F6CBD;")
 
         self.target_combo = QComboBox()
-        self.target_combo.setMinimumHeight(34)
         self.target_combo.addItem("-- Select To Column --", "")
         for h in target_headers:
             self.target_combo.addItem(h, h)
@@ -83,8 +102,8 @@ class _MappingRowWidget(QWidget):
                 self.target_combo.setCurrentIndex(idx)
 
         remove_btn = QPushButton("Remove")
-        remove_btn.setObjectName("SecondaryButton")
-        remove_btn.setFixedWidth(96)
+        remove_btn.setObjectName("CompactButton")
+        remove_btn.setFixedWidth(86)
         remove_btn.clicked.connect(lambda: self.removed.emit(self))
 
         layout.addWidget(self.source_combo, stretch=1)
@@ -122,11 +141,74 @@ class _MappingRowWidget(QWidget):
         return None
 
 
+class _DefaultValueRowWidget(QWidget):
+    """One Target Column = Custom Default Value row."""
+
+    removed = Signal(object)
+
+    def __init__(
+        self,
+        target_headers: list[str],
+        selected_target: str = "",
+        default_value: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(10)
+
+        self.target_combo = QComboBox()
+        self.target_combo.addItem("-- Select To Column --", "")
+        for h in target_headers:
+            self.target_combo.addItem(h, h)
+        if selected_target:
+            idx = self.target_combo.findData(selected_target)
+            if idx >= 0:
+                self.target_combo.setCurrentIndex(idx)
+
+        eq_label = QLabel("=")
+        eq_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        eq_label.setFixedWidth(24)
+        eq_label.setStyleSheet("font-size: 13pt; font-weight: 700; color: #0F6CBD;")
+
+        self.value_input = QLineEdit(default_value)
+        self.value_input.setPlaceholderText("Default value for all rows (e.g. INDIAN, N)")
+
+        remove_btn = QPushButton("Remove")
+        remove_btn.setObjectName("CompactButton")
+        remove_btn.setFixedWidth(86)
+        remove_btn.clicked.connect(lambda: self.removed.emit(self))
+
+        layout.addWidget(self.target_combo, stretch=1)
+        layout.addWidget(eq_label)
+        layout.addWidget(self.value_input, stretch=1)
+        layout.addWidget(remove_btn)
+
+    def set_headers(self, target_headers: list[str]) -> None:
+        prev_tgt = self.target_combo.currentData() or ""
+        self.target_combo.clear()
+        self.target_combo.addItem("-- Select To Column --", "")
+        for h in target_headers:
+            self.target_combo.addItem(h, h)
+        if prev_tgt:
+            idx = self.target_combo.findData(prev_tgt)
+            if idx >= 0:
+                self.target_combo.setCurrentIndex(idx)
+
+    def get_pair(self) -> Optional[tuple[str, str]]:
+        col = str(self.target_combo.currentData() or "")
+        if col:
+            return col, self.value_input.text()
+        return None
+
+
 class ExcelMappingTab(QWidget):
-    """Tab 2: Partial Excel column mapping, PF filtering, profiles, and Excel-style preview."""
+    """Tab 2: Partial Excel mapping, defaults, EPFO rules, editable preview, and UBR export."""
 
     records_updated = Signal()
     mapping_completed = Signal(str)
+    status_changed = Signal(str, bool)
 
     def __init__(self, service: ExcelMappingService, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -136,16 +218,20 @@ class ExcelMappingTab(QWidget):
         self._source_headers: list[str] = []
         self._target_headers: list[str] = []
         self._mapping_rows: list[_MappingRowWidget] = []
+        self._default_rows: list[_DefaultValueRowWidget] = []
+        self._last_preview: Optional[ExcelMappingPreview] = None
+        self._active_thread: Optional[QThread] = None
+        self._active_worker: Optional[_TaskWorker] = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(12)
+        outer.setSpacing(10)
 
         card = QFrame()
         card.setObjectName("ContentCard")
         main_layout = QVBoxLayout(card)
-        main_layout.setContentsMargins(20, 18, 20, 18)
-        main_layout.setSpacing(12)
+        main_layout.setContentsMargins(20, 16, 20, 16)
+        main_layout.setSpacing(10)
 
         heading = QLabel("Step 2: Excel Mapping & Filtering")
         heading.setObjectName("PageHeading")
@@ -158,7 +244,9 @@ class ExcelMappingTab(QWidget):
         self.from_btn = SecondaryActionButton("Select From File")
         self.from_btn.clicked.connect(self._select_source_file)
         self.from_label = QLabel("No From file selected")
+        self.from_label.setStyleSheet("color: #605E5C;")
         self.from_sheet_combo = QComboBox()
+        self.from_sheet_combo.setMinimumWidth(175)
         self.from_sheet_combo.currentTextChanged.connect(self._on_source_sheet_changed)
         self.from_header_spin = QSpinBox()
         self.from_header_spin.setRange(1, 50)
@@ -168,7 +256,9 @@ class ExcelMappingTab(QWidget):
         self.to_btn = SecondaryActionButton("Select To File")
         self.to_btn.clicked.connect(self._select_target_file)
         self.to_label = QLabel("No To file selected")
+        self.to_label.setStyleSheet("color: #605E5C;")
         self.to_sheet_combo = QComboBox()
+        self.to_sheet_combo.setMinimumWidth(175)
         self.to_sheet_combo.currentTextChanged.connect(self._on_target_sheet_changed)
         self.to_header_spin = QSpinBox()
         self.to_header_spin.setRange(1, 50)
@@ -189,11 +279,11 @@ class ExcelMappingTab(QWidget):
 
         # Saved Mapping Profile + Filter row
         controls_row = QHBoxLayout()
-        controls_row.setSpacing(10)
+        controls_row.setSpacing(8)
 
         controls_row.addWidget(QLabel("Saved Mapping:"))
         self.profile_combo = QComboBox()
-        self.profile_combo.setMinimumWidth(180)
+        self.profile_combo.setMinimumWidth(190)
         controls_row.addWidget(self.profile_combo)
 
         self.load_profile_btn = SecondaryActionButton("Load")
@@ -204,10 +294,10 @@ class ExcelMappingTab(QWidget):
         self.save_profile_btn.clicked.connect(self._on_save_profile)
         controls_row.addWidget(self.save_profile_btn)
 
-        controls_row.addSpacing(16)
+        controls_row.addSpacing(12)
         controls_row.addWidget(QLabel("Filter Column:"))
         self.filter_col_combo = QComboBox()
-        self.filter_col_combo.setMinimumWidth(170)
+        self.filter_col_combo.setMinimumWidth(160)
         controls_row.addWidget(self.filter_col_combo)
 
         self.filter_mode_combo = QComboBox()
@@ -219,55 +309,113 @@ class ExcelMappingTab(QWidget):
         controls_row.addStretch()
         main_layout.addLayout(controls_row)
 
-        # Column Mapping Rows (Left <-> Right)
+        # Splitter between (Mapping/Defaults Tabs) and (Editable Excel Preview Table)
+        splitter = QSplitter(Qt.Orientation.Vertical)
+
+        config_tabs = QTabWidget()
+
+        # Sub-tab 1: Column Mapping
+        mapping_page = QWidget()
+        mapping_page_layout = QVBoxLayout(mapping_page)
+        mapping_page_layout.setContentsMargins(6, 6, 6, 6)
+        mapping_page_layout.setSpacing(6)
+
         map_header = QHBoxLayout()
-        map_title = QLabel("Column Mapping (From Column → To Column)")
-        map_title.setStyleSheet("font-weight: 700; font-size: 12pt;")
-        map_header.addWidget(map_title)
+        map_header.addWidget(QLabel("Map only the columns you want (unmapped Target columns keep their existing defaults):"))
         map_header.addStretch()
-        self.add_mapping_btn = SecondaryActionButton("+ Add Column")
+        self.add_mapping_btn = QPushButton("+ Add Column")
+        self.add_mapping_btn.setObjectName("CompactButton")
         self.add_mapping_btn.clicked.connect(lambda: self._add_mapping_row())
         map_header.addWidget(self.add_mapping_btn)
-        main_layout.addLayout(map_header)
+        mapping_page_layout.addLayout(map_header)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setMinimumHeight(150)
-        scroll.setMaximumHeight(210)
-        scroll_content = QWidget()
-        self.mappings_layout = QVBoxLayout(scroll_content)
-        self.mappings_layout.setContentsMargins(4, 4, 4, 4)
+        map_scroll = QScrollArea()
+        map_scroll.setWidgetResizable(True)
+        map_scroll_content = QWidget()
+        self.mappings_layout = QVBoxLayout(map_scroll_content)
+        self.mappings_layout.setContentsMargins(6, 6, 6, 6)
         self.mappings_layout.setSpacing(4)
         self.mappings_layout.addStretch()
-        scroll.setWidget(scroll_content)
-        main_layout.addWidget(scroll)
+        map_scroll.setWidget(map_scroll_content)
+        mapping_page_layout.addWidget(map_scroll)
+        config_tabs.addTab(mapping_page, "Column Mapping")
 
-        # Preview Bar & Excel-Style Table
+        # Sub-tab 2: Default Values & Auto Rules
+        defaults_page = QWidget()
+        defaults_layout = QVBoxLayout(defaults_page)
+        defaults_layout.setContentsMargins(6, 6, 6, 6)
+        defaults_layout.setSpacing(8)
+
+        self.epfo_rules_checkbox = QCheckBox(
+            "Auto-fill Gender (M/F), Marital Status (Age ≤ 21 → U), and Relation (M → F, F+M → H, F+U → F)"
+        )
+        self.epfo_rules_checkbox.setChecked(True)
+        defaults_layout.addWidget(self.epfo_rules_checkbox)
+
+        def_header = QHBoxLayout()
+        def_header.addWidget(QLabel("Set fixed default values for specific Target columns:"))
+        def_header.addStretch()
+        self.add_default_btn = QPushButton("+ Add Default")
+        self.add_default_btn.setObjectName("CompactButton")
+        self.add_default_btn.clicked.connect(lambda: self._add_default_row())
+        def_header.addWidget(self.add_default_btn)
+        defaults_layout.addLayout(def_header)
+
+        def_scroll = QScrollArea()
+        def_scroll.setWidgetResizable(True)
+        def_scroll_content = QWidget()
+        self.defaults_layout = QVBoxLayout(def_scroll_content)
+        self.defaults_layout.setContentsMargins(6, 6, 6, 6)
+        self.defaults_layout.setSpacing(4)
+        self.defaults_layout.addStretch()
+        def_scroll.setWidget(def_scroll_content)
+        defaults_layout.addWidget(def_scroll)
+        config_tabs.addTab(defaults_page, "Default Values && Auto Rules")
+
+        splitter.addWidget(config_tabs)
+
+        # Bottom panel: Action Bar + Editable Excel Preview Grid
+        preview_panel = QWidget()
+        preview_layout = QVBoxLayout(preview_panel)
+        preview_layout.setContentsMargins(0, 6, 0, 0)
+        preview_layout.setSpacing(8)
+
         preview_bar = QHBoxLayout()
         self.preview_btn = SecondaryActionButton("Preview Data")
         self.preview_btn.clicked.connect(self._on_preview_clicked)
         preview_bar.addWidget(self.preview_btn)
 
-        self.summary_label = QLabel("Select From and To files, map columns, and click Preview Data.")
+        self.summary_label = QLabel(
+            "Select From and To files, map columns, and click Preview Data. (Double-click any cell to edit)"
+        )
         self.summary_label.setStyleSheet("color: #605E5C; font-weight: 600;")
         preview_bar.addWidget(self.summary_label)
         preview_bar.addStretch()
 
-        self.copy_btn = PrimaryActionButton("Copy & Save (UBR)")
+        self.copy_btn = PrimaryActionButton("Copy && Save (UBR)")
         self.copy_btn.clicked.connect(self._on_copy_clicked)
         preview_bar.addWidget(self.copy_btn)
-        main_layout.addLayout(preview_bar)
+        preview_layout.addLayout(preview_bar)
 
         self.preview_table = QTableWidget()
         self.preview_table.setAlternatingRowColors(True)
-        self.preview_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.preview_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.preview_table.setMinimumHeight(210)
+        self.preview_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.DoubleClicked
+            | QAbstractItemView.EditTrigger.EditKeyPressed
+            | QAbstractItemView.EditTrigger.AnyKeyPressed
+        )
+        self.preview_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
         self.preview_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.preview_table.setStyleSheet(
             "QTableWidget { background-color: #FFFFFF; gridline-color: #D2D0CE; font-size: 11pt; }"
             "QHeaderView::section { background-color: #F3F2F1; font-weight: 700; padding: 6px; border: 1px solid #D2D0CE; }"
         )
-        main_layout.addWidget(self.preview_table, stretch=1)
+        preview_layout.addWidget(self.preview_table, stretch=1)
+
+        splitter.addWidget(preview_panel)
+        splitter.setSizes([230, 320])
+        main_layout.addWidget(splitter, stretch=1)
 
         outer.addWidget(card)
 
@@ -275,20 +423,63 @@ class ExcelMappingTab(QWidget):
         for _ in range(3):
             self._add_mapping_row()
 
+    def _run_async(
+        self,
+        status_text: str,
+        fn: Callable[[], Any],
+        on_success: Callable[[Any], None],
+    ) -> None:
+        self._set_busy(True, status_text)
+        self._active_thread = QThread(self)
+        self._active_worker = _TaskWorker(fn)
+        self._active_worker.moveToThread(self._active_thread)
+        self._active_thread.started.connect(self._active_worker.run)
+
+        def _ok(result: Any) -> None:
+            self._set_busy(False, "Ready")
+            on_success(result)
+
+        def _err(exc: Exception) -> None:
+            self._set_busy(False, "Ready")
+            show_friendly_error(self, "Operation Failed", exc)
+
+        self._active_worker.finished_ok.connect(_ok)
+        self._active_worker.failed.connect(_err)
+        self._active_worker.finished_ok.connect(self._active_thread.quit)
+        self._active_worker.failed.connect(self._active_thread.quit)
+        self._active_thread.finished.connect(self._cleanup_worker)
+        self._active_thread.start()
+
+    def _cleanup_worker(self) -> None:
+        if self._active_worker is not None:
+            self._active_worker.deleteLater()
+            self._active_worker = None
+        if self._active_thread is not None:
+            self._active_thread.deleteLater()
+            self._active_thread = None
+
+    def _set_busy(self, busy: bool, message: str) -> None:
+        for btn in (self.from_btn, self.to_btn, self.preview_btn, self.copy_btn):
+            btn.setEnabled(not busy)
+        self.status_changed.emit(message, busy)
+
     def _select_source_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Select From Excel File", "", "Excel Files (*.xlsx *.xlsm)"
         )
         if not path:
             return
-        try:
-            info = self._service.load_sheet_info(path)
-        except Exception as exc:
-            show_friendly_error(self, "Could Not Open From File", exc)
-            return
+        self._run_async(
+            f"Loading {Path(path).name}...",
+            lambda: self._service.load_sheet_info(path),
+            lambda info: self._on_source_loaded(path, info),
+        )
 
+    def _on_source_loaded(self, path: str, info: Any) -> None:
         self._source_path = path
         self.from_label.setText(Path(path).name)
+        self.from_label.setStyleSheet("color: #201F1E; font-weight: 600;")
+
         self.from_sheet_combo.blockSignals(True)
         self.from_sheet_combo.clear()
         self.from_sheet_combo.addItems(info.sheet_names)
@@ -307,14 +498,17 @@ class ExcelMappingTab(QWidget):
         )
         if not path:
             return
-        try:
-            info = self._service.load_sheet_info(path)
-        except Exception as exc:
-            show_friendly_error(self, "Could Not Open To File", exc)
-            return
+        self._run_async(
+            f"Loading {Path(path).name}...",
+            lambda: self._service.load_sheet_info(path),
+            lambda info: self._on_target_loaded(path, info),
+        )
 
+    def _on_target_loaded(self, path: str, info: Any) -> None:
         self._target_path = path
         self.to_label.setText(Path(path).name)
+        self.to_label.setStyleSheet("color: #201F1E; font-weight: 600;")
+
         self.to_sheet_combo.blockSignals(True)
         self.to_sheet_combo.clear()
         self.to_sheet_combo.addItems(info.sheet_names)
@@ -330,52 +524,42 @@ class ExcelMappingTab(QWidget):
     def _on_source_sheet_changed(self, sheet: str) -> None:
         if not self._source_path or not sheet:
             return
-        try:
-            info = self._service.load_sheet_info(self._source_path, sheet_name=sheet)
-            self.from_header_spin.blockSignals(True)
-            self.from_header_spin.setValue(info.header_row)
-            self.from_header_spin.blockSignals(False)
-            self._apply_source_headers(info.headers)
-        except Exception as exc:
-            show_friendly_error(self, "Could Not Read Sheet", exc)
+        self._run_async(
+            f"Reading sheet '{sheet}'...",
+            lambda: self._service.load_sheet_info(self._source_path, sheet_name=sheet),
+            lambda info: self._on_source_loaded(self._source_path, info),
+        )
 
     def _on_target_sheet_changed(self, sheet: str) -> None:
         if not self._target_path or not sheet:
             return
-        try:
-            info = self._service.load_sheet_info(self._target_path, sheet_name=sheet)
-            self.to_header_spin.blockSignals(True)
-            self.to_header_spin.setValue(info.header_row)
-            self.to_header_spin.blockSignals(False)
-            self._apply_target_headers(info.headers)
-        except Exception as exc:
-            show_friendly_error(self, "Could Not Read Sheet", exc)
+        self._run_async(
+            f"Reading sheet '{sheet}'...",
+            lambda: self._service.load_sheet_info(self._target_path, sheet_name=sheet),
+            lambda info: self._on_target_loaded(self._target_path, info),
+        )
 
     def _reload_source_headers(self) -> None:
         if not self._source_path:
             return
-        try:
-            info = self._service.load_sheet_info(
-                self._source_path,
-                sheet_name=self.from_sheet_combo.currentText(),
-                header_row=self.from_header_spin.value(),
-            )
-            self._apply_source_headers(info.headers)
-        except Exception as exc:
-            show_friendly_error(self, "Could Not Read Headers", exc)
+        sheet = self.from_sheet_combo.currentText()
+        row = self.from_header_spin.value()
+        self._run_async(
+            f"Reading headers from row {row}...",
+            lambda: self._service.load_sheet_info(self._source_path, sheet_name=sheet, header_row=row),
+            lambda info: self._apply_source_headers(info.headers),
+        )
 
     def _reload_target_headers(self) -> None:
         if not self._target_path:
             return
-        try:
-            info = self._service.load_sheet_info(
-                self._target_path,
-                sheet_name=self.to_sheet_combo.currentText(),
-                header_row=self.to_header_spin.value(),
-            )
-            self._apply_target_headers(info.headers)
-        except Exception as exc:
-            show_friendly_error(self, "Could Not Read Headers", exc)
+        sheet = self.to_sheet_combo.currentText()
+        row = self.to_header_spin.value()
+        self._run_async(
+            f"Reading headers from row {row}...",
+            lambda: self._service.load_sheet_info(self._target_path, sheet_name=sheet, header_row=row),
+            lambda info: self._apply_target_headers(info.headers),
+        )
 
     def _apply_source_headers(self, headers: list[str]) -> None:
         self._source_headers = headers
@@ -397,6 +581,8 @@ class ExcelMappingTab(QWidget):
         self._target_headers = headers
         for row in self._mapping_rows:
             row.set_headers(self._source_headers, self._target_headers)
+        for drow in self._default_rows:
+            drow.set_headers(self._target_headers)
 
     def _add_mapping_row(self, selected_source: str = "", selected_target: str = "") -> None:
         row = _MappingRowWidget(
@@ -415,42 +601,73 @@ class ExcelMappingTab(QWidget):
             self.mappings_layout.removeWidget(row)
             row.deleteLater()
 
+    def _add_default_row(self, selected_target: str = "", default_value: str = "") -> None:
+        row = _DefaultValueRowWidget(
+            target_headers=self._target_headers,
+            selected_target=selected_target,
+            default_value=default_value,
+        )
+        row.removed.connect(self._remove_default_row)
+        self._default_rows.append(row)
+        self.defaults_layout.insertWidget(self.defaults_layout.count() - 1, row)
+
+    def _remove_default_row(self, row: _DefaultValueRowWidget) -> None:
+        if row in self._default_rows:
+            self._default_rows.remove(row)
+            self.defaults_layout.removeWidget(row)
+            row.deleteLater()
+
     def _collect_mappings(self) -> list[ColumnMappingRule]:
-        rules: list[ColumnMappingRule] = []
-        for row in self._mapping_rows:
-            rule = row.get_rule()
-            if rule is not None:
-                rules.append(rule)
-        return rules
+        return [r for row in self._mapping_rows if (r := row.get_rule()) is not None]
+
+    def _collect_custom_defaults(self) -> dict[str, str]:
+        defaults: dict[str, str] = {}
+        for row in self._default_rows:
+            pair = row.get_pair()
+            if pair is not None:
+                defaults[pair[0]] = pair[1]
+        return defaults
 
     def _collect_filter_rule(self) -> RowFilterRule:
         col = str(self.filter_col_combo.currentData() or "")
         mode = self.filter_mode_combo.currentData() or RowFilterMode.EXCLUDE_ZERO_AND_BLANK
         return RowFilterRule(column_name=col, mode=mode)
 
-    def _on_preview_clicked(self) -> Optional[ExcelMappingPreview]:
+    def _on_preview_clicked(self) -> None:
         if not self._source_path or not self._target_path:
-            show_friendly_error(self, "Files Required", "Please select both a From File and a To File first.")
-            return None
-        try:
-            preview = self._service.build_preview(
-                source_path=self._source_path,
-                source_sheet=self.from_sheet_combo.currentText(),
-                source_header_row=self.from_header_spin.value(),
-                target_path=self._target_path,
-                target_sheet=self.to_sheet_combo.currentText(),
-                target_header_row=self.to_header_spin.value(),
-                mappings=self._collect_mappings(),
-                filter_rule=self._collect_filter_rule(),
+            show_friendly_error(
+                self, "Files Required", "Please select both a From File and a To File first."
             )
-        except Exception as exc:
-            show_friendly_error(self, "Preview Error", exc)
-            return None
+            return
 
-        self._render_preview_table(preview)
-        return preview
+        src_sheet = self.from_sheet_combo.currentText()
+        src_row = self.from_header_spin.value()
+        tgt_sheet = self.to_sheet_combo.currentText()
+        tgt_row = self.to_header_spin.value()
+        mappings = self._collect_mappings()
+        filter_rule = self._collect_filter_rule()
+        custom_defaults = self._collect_custom_defaults()
+        apply_rules = self.epfo_rules_checkbox.isChecked()
+
+        self._run_async(
+            "Building Excel preview...",
+            lambda: self._service.build_preview(
+                source_path=self._source_path,
+                source_sheet=src_sheet,
+                source_header_row=src_row,
+                target_path=self._target_path,
+                target_sheet=tgt_sheet,
+                target_header_row=tgt_row,
+                mappings=mappings,
+                filter_rule=filter_rule,
+                custom_defaults=custom_defaults,
+                apply_epfo_rules=apply_rules,
+            ),
+            self._render_preview_table,
+        )
 
     def _render_preview_table(self, preview: ExcelMappingPreview) -> None:
+        self._last_preview = preview
         self.preview_table.clear()
         self.preview_table.setColumnCount(len(preview.target_headers))
         self.preview_table.setHorizontalHeaderLabels(preview.target_headers)
@@ -466,12 +683,31 @@ class ExcelMappingTab(QWidget):
             else ""
         )
         self.summary_label.setText(
-            f"Rows to Copy: {preview.matched_rows} | Discarded: {preview.discarded_rows}{dup_note}"
+            f"Rows to Copy: {preview.matched_rows} | Discarded: {preview.discarded_rows}{dup_note} (Double-click any cell to edit)"
         )
 
+    def _read_table_rows(self) -> list[list[str]]:
+        rows: list[list[str]] = []
+        row_count = self.preview_table.rowCount()
+        col_count = self.preview_table.columnCount()
+        for r in range(row_count):
+            row_vals: list[str] = []
+            for c in range(col_count):
+                item = self.preview_table.item(r, c)
+                row_vals.append(item.text() if item is not None else "")
+            rows.append(row_vals)
+        return rows
+
     def _on_copy_clicked(self) -> None:
-        preview = self._on_preview_clicked()
-        if preview is None:
+        if not self._target_path:
+            show_friendly_error(self, "Files Required", "Please select From and To files first.")
+            return
+        if self._last_preview is None or self.preview_table.rowCount() == 0:
+            show_friendly_error(
+                self,
+                "Preview Required",
+                "Please click 'Preview Data' first to review the rows before saving.",
+            )
             return
 
         suggested_path = self._service.default_output_path(self._target_path)
@@ -484,22 +720,29 @@ class ExcelMappingTab(QWidget):
         if not save_path:
             return
 
-        try:
-            result = self._service.copy_and_save(
-                source_path=self._source_path,
-                source_sheet=self.from_sheet_combo.currentText(),
-                source_header_row=self.from_header_spin.value(),
-                target_path=self._target_path,
-                target_sheet=self.to_sheet_combo.currentText(),
-                target_header_row=self.to_header_spin.value(),
-                output_path=save_path,
-                mappings=self._collect_mappings(),
-                filter_rule=self._collect_filter_rule(),
-            )
-        except Exception as exc:
-            show_friendly_error(self, "Could Not Save File", exc)
-            return
+        edited_rows = self._read_table_rows()
+        headers = list(self._last_preview.target_headers)
+        discarded = self._last_preview.discarded_rows
+        dups = self._last_preview.duplicate_uans_count
+        tgt_sheet = self.to_sheet_combo.currentText()
+        tgt_row = self.to_header_spin.value()
 
+        self._run_async(
+            f"Saving {Path(save_path).name}...",
+            lambda: self._service.save_preview_rows(
+                target_path=self._target_path,
+                target_sheet=tgt_sheet,
+                target_header_row=tgt_row,
+                output_path=save_path,
+                target_headers=headers,
+                rows=edited_rows,
+                discarded_rows=discarded,
+                duplicate_uans_count=dups,
+            ),
+            self._on_save_completed,
+        )
+
+    def _on_save_completed(self, result: Any) -> None:
         self.records_updated.emit()
         self.mapping_completed.emit(result.output_path)
 
@@ -538,6 +781,8 @@ class ExcelMappingTab(QWidget):
             mappings=rules,
             filter_column=filter_rule.column_name,
             filter_mode=filter_rule.mode,
+            default_values=self._collect_custom_defaults(),
+            apply_epfo_rules=self.epfo_rules_checkbox.isChecked(),
         )
         try:
             self._service.save_profile(profile)
@@ -564,6 +809,13 @@ class ExcelMappingTab(QWidget):
                 selected_source=rule.source_column,
                 selected_target=rule.target_column,
             )
+
+        for drow in list(self._default_rows):
+            self._remove_default_row(drow)
+        for col, val in profile.default_values.items():
+            self._add_default_row(selected_target=col, default_value=val)
+
+        self.epfo_rules_checkbox.setChecked(profile.apply_epfo_rules)
 
         if profile.filter_column:
             idx = self.filter_col_combo.findData(profile.filter_column)

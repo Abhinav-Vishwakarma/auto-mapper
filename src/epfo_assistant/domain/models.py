@@ -40,12 +40,14 @@ class RowFilterRule:
 
 @dataclass(slots=True)
 class MappingProfile:
-    """Reusable saved column mapping and filter configuration."""
+    """Reusable saved column mapping, defaults, and filter configuration."""
 
     name: str
     mappings: list[ColumnMappingRule] = field(default_factory=list)
     filter_column: str = ""
     filter_mode: RowFilterMode = RowFilterMode.EXCLUDE_ZERO_AND_BLANK
+    default_values: dict[str, str] = field(default_factory=dict)
+    apply_epfo_rules: bool = True
 
 
 @dataclass(slots=True)

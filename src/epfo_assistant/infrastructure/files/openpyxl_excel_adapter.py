@@ -1,8 +1,9 @@
 """OpenPyXL adapter for reading Excel files and generating UBR mapped workbooks."""
 
-from datetime import date, datetime
+from copy import copy
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 from zipfile import BadZipFile
 
 import openpyxl
@@ -10,24 +11,57 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from epfo_assistant.domain.exceptions import FileValidationError
 
+_EXCEL_EPOCH = datetime(1899, 12, 30)
+_DATE_HEADER_TOKENS = ("dob", "doj", "date", "validfrom", "validtill")
 
-def _format_cell_value(value: Any) -> str:
-    """Convert an Excel cell value to a clean string without scientific notation or .0."""
+
+def _is_date_header(header: str) -> bool:
+    low = header.lower().strip()
+    return any(tok in low for tok in _DATE_HEADER_TOKENS)
+
+
+def _excel_serial_to_date(serial: int | float) -> Optional[datetime]:
+    if 1 <= serial <= 100000:
+        return _EXCEL_EPOCH + timedelta(days=int(serial))
+    return None
+
+
+def _parse_date_string(value: str) -> Optional[datetime]:
+    text = value.strip()
+    if not text:
+        return None
+    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d-%b-%Y", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _format_cell_value(value: Any, *, is_date_col: bool = False) -> str:
+    """Convert an Excel cell value to a clean string, converting serial dates to DD/MM/YYYY."""
     if value is None:
         return ""
-    if isinstance(value, datetime):
-        return value.strftime("%d/%m/%Y")
-    if isinstance(value, date):
+    if isinstance(value, (datetime, date)):
         return value.strftime("%d/%m/%Y")
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
-    if isinstance(value, float):
-        if value.is_integer():
-            return str(int(value))
-        return f"{value:.2f}".rstrip("0").rstrip(".")
-    if isinstance(value, int):
+    if isinstance(value, (int, float)):
+        if is_date_col:
+            dt = _excel_serial_to_date(value)
+            if dt is not None:
+                return dt.strftime("%d/%m/%Y")
+        if isinstance(value, float):
+            if value.is_integer():
+                return str(int(value))
+            return f"{value:.2f}".rstrip("0").rstrip(".")
         return str(value)
-    return str(value).strip()
+    text = str(value).strip()
+    if is_date_col and text.isdigit():
+        dt = _excel_serial_to_date(int(text))
+        if dt is not None:
+            return dt.strftime("%d/%m/%Y")
+    return text
 
 
 def _deduplicate_headers(raw_headers: list[str]) -> list[str]:
@@ -105,7 +139,6 @@ class OpenPyxlExcelAdapter:
                 (),
             )
             raw_headers = [_format_cell_value(v) for v in row_values]
-            # Trim trailing empty columns
             while raw_headers and raw_headers[-1] == "":
                 raw_headers.pop()
             return [h for h in _deduplicate_headers(raw_headers) if h]
@@ -128,6 +161,7 @@ class OpenPyxlExcelAdapter:
             while raw_headers and raw_headers[-1] == "":
                 raw_headers.pop()
             headers = _deduplicate_headers(raw_headers)
+            date_flags = [_is_date_header(h) for h in headers]
 
             records: list[dict[str, str]] = []
             for row in rows_iter:
@@ -137,7 +171,7 @@ class OpenPyxlExcelAdapter:
                     if not header:
                         continue
                     cell_val = row[idx] if idx < len(row) else None
-                    formatted = _format_cell_value(cell_val)
+                    formatted = _format_cell_value(cell_val, is_date_col=date_flags[idx])
                     if formatted != "":
                         has_value = True
                     row_dict[header] = formatted
@@ -145,6 +179,33 @@ class OpenPyxlExcelAdapter:
                     records.append(row_dict)
 
             return [h for h in headers if h], records
+        finally:
+            wb.close()
+
+    def read_template_defaults(
+        self, file_path: str, sheet_name: str, header_row: int
+    ) -> dict[str, str]:
+        """Read the first data row of the Target sheet as default values for unmapped columns."""
+        wb = self._open_workbook(file_path, read_only=True)
+        try:
+            if sheet_name not in wb.sheetnames:
+                return {}
+            ws = wb[sheet_name]
+            rows_iter = ws.iter_rows(min_row=header_row, max_row=header_row + 1, values_only=True)
+            header_tuple = next(rows_iter, ())
+            first_data = next(rows_iter, ())
+            raw_headers = [_format_cell_value(v) for v in header_tuple]
+            while raw_headers and raw_headers[-1] == "":
+                raw_headers.pop()
+            headers = _deduplicate_headers(raw_headers)
+
+            defaults: dict[str, str] = {}
+            for idx, header in enumerate(headers):
+                if not header:
+                    continue
+                val = first_data[idx] if idx < len(first_data) else None
+                defaults[header] = _format_cell_value(val, is_date_col=_is_date_header(header))
+            return defaults
         finally:
             wb.close()
 
@@ -157,7 +218,7 @@ class OpenPyxlExcelAdapter:
         target_headers: list[str],
         mapped_rows: list[list[str]],
     ) -> None:
-        """Clone template workbook, replace existing data rows in target sheet, and save."""
+        """Clone template workbook, preserve template row styles/date formats, replace data, and save."""
         wb = self._open_workbook(template_path, read_only=False)
         try:
             if template_sheet not in wb.sheetnames:
@@ -166,6 +227,35 @@ class OpenPyxlExcelAdapter:
                 )
             ws = wb[template_sheet]
 
+            # Capture cell formatting from template's first data row before clearing
+            template_styles: list[dict[str, Any]] = []
+            sample_row_idx = template_header_row + 1
+            for col_idx, header in enumerate(target_headers, start=1):
+                if ws.max_row >= sample_row_idx:
+                    tpl_cell = ws.cell(row=sample_row_idx, column=col_idx)
+                    is_date_col = _is_date_header(header) or isinstance(
+                        tpl_cell.value, (datetime, date)
+                    )
+                    template_styles.append(
+                        {
+                            "number_format": tpl_cell.number_format,
+                            "font": copy(tpl_cell.font),
+                            "border": copy(tpl_cell.border),
+                            "alignment": copy(tpl_cell.alignment),
+                            "is_date": is_date_col,
+                        }
+                    )
+                else:
+                    template_styles.append(
+                        {
+                            "number_format": "dd/mm/yyyy" if _is_date_header(header) else "General",
+                            "font": None,
+                            "border": None,
+                            "alignment": None,
+                            "is_date": _is_date_header(header),
+                        }
+                    )
+
             # Clear existing rows below header row (replace mode)
             if ws.max_row > template_header_row:
                 ws.delete_rows(
@@ -173,14 +263,31 @@ class OpenPyxlExcelAdapter:
                     amount=ws.max_row - template_header_row,
                 )
 
-            # Write new mapped rows starting right below template_header_row
+            # Write new mapped rows with preserved formatting
             for row_offset, row_values in enumerate(mapped_rows, start=1):
                 target_row_idx = template_header_row + row_offset
                 for col_idx, val in enumerate(row_values, start=1):
-                    cell = ws.cell(row=target_row_idx, column=col_idx, value=val)
-                    # Preserve long numeric IDs (UAN, Aadhaar, Bank A/c) as text
+                    style = template_styles[col_idx - 1]
+                    cell = ws.cell(row=target_row_idx, column=col_idx)
+                    if style["font"] is not None:
+                        cell.font = copy(style["font"])
+                    if style["border"] is not None:
+                        cell.border = copy(style["border"])
+                    if style["alignment"] is not None:
+                        cell.alignment = copy(style["alignment"])
+
+                    if style["is_date"] and val:
+                        parsed_dt = _parse_date_string(val)
+                        if parsed_dt is not None:
+                            cell.value = parsed_dt
+                            cell.number_format = style["number_format"] or "dd/mm/yyyy"
+                            continue
+
+                    cell.value = val
                     if val.isdigit() and len(val) >= 10:
                         cell.number_format = "@"
+                    elif style["number_format"]:
+                        cell.number_format = style["number_format"]
 
             out = Path(output_path)
             out.parent.mkdir(parents=True, exist_ok=True)

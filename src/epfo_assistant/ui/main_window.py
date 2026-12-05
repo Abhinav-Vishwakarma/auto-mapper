@@ -10,7 +10,9 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QMainWindow,
+    QProgressBar,
     QStackedWidget,
+    QStatusBar,
     QVBoxLayout,
     QWidget,
 )
@@ -158,6 +160,7 @@ class MainWindow(QMainWindow):
                 tab = ExcelMappingTab(service=self._excel_mapping_service)
                 tab.records_updated.connect(self.refresh_dashboard)
                 tab.mapping_completed.connect(self._on_mapping_completed)
+                tab.status_changed.connect(self.set_status)
             else:
                 tab = WorkflowTabShell(
                     title=spec.title,
@@ -167,9 +170,29 @@ class MainWindow(QMainWindow):
             self._tabs.append(tab)
             self.tab_stack.addWidget(tab)
 
+        # Persistent bottom status bar with loading progress indicator
+        status_bar = QStatusBar()
+        self._status_label = QLabel("Ready")
+        self._status_progress = QProgressBar()
+        self._status_progress.setFixedWidth(180)
+        self._status_progress.setVisible(False)
+        status_bar.addWidget(self._status_label, stretch=1)
+        status_bar.addPermanentWidget(self._status_progress)
+        self.setStatusBar(status_bar)
+
         self.nav_list.currentRowChanged.connect(self.tab_stack.setCurrentIndex)
         self.nav_list.setCurrentRow(0)
         self.refresh_dashboard()
+
+    def set_status(self, message: str, busy: bool = False) -> None:
+        """Update bottom status bar message and optional busy loading indicator."""
+        self._status_label.setText(message)
+        if busy:
+            self._status_progress.setRange(0, 0)
+            self._status_progress.setVisible(True)
+        else:
+            self._status_progress.setRange(0, 100)
+            self._status_progress.setVisible(False)
 
     def _on_mapping_completed(self, output_path: str) -> None:
         """Store the UBR output path and advance to Step 3 (TXT Processor)."""

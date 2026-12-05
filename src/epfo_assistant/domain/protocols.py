@@ -66,6 +66,10 @@ class ExcelAdapterProtocol(Protocol):
         self, file_path: str, sheet_name: str, header_row: int
     ) -> tuple[list[str], list[dict[str, str]]]: ...
 
+    def read_template_defaults(
+        self, file_path: str, sheet_name: str, header_row: int
+    ) -> dict[str, str]: ...
+
     def write_mapped_workbook(
         self,
         template_path: str,
