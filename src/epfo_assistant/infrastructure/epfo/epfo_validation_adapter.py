@@ -41,7 +41,7 @@ class EpfoValidationAdapter:
             if reg_link.count() == 0:
                 raise SessionExpiredError(detail="Register Individual menu link not found.")
             reg_link.click()
-            page.wait_for_selector("#uan", timeout=30_000)
+            page.wait_for_selector("#previousEmployementYes, #uan", timeout=30_000)
         except SessionExpiredError:
             raise
         except PlaywrightError as exc:
@@ -60,17 +60,18 @@ class EpfoValidationAdapter:
         self._ensure_individual_registration_page(page)
 
         try:
-            # Ensure Previous Employee = Yes radio is selected if present
-            prev_yes = page.locator("input[name='isPreviousEmployee'][value='Y']").first
+            # Set Previous Employment/UAN = Yes (#previousEmployementYes) so UAN/Aadhaar/Name/DOB appear
+            prev_yes = page.locator("#previousEmployementYes, input[name='isPreviousEmployee'][value='Y']").first
             if prev_yes.count() > 0 and not prev_yes.is_checked():
-                prev_yes.check()
+                prev_yes.click()
+                page.wait_for_selector("#uan", state="visible", timeout=10_000)
 
             page.fill("#uan", record.uan)
             page.fill("#aadharVerify", record.aadhaar_no)
             page.fill("#nameVerify", record.excel_name)
             page.fill("#dobVerify", record.excel_dob)
 
-            consent = page.locator("#aadhaarConsent").first
+            consent = page.locator("#aadhaarConsentChkBox, #aadhaarConsent").first
             if consent.count() > 0 and not consent.is_checked():
                 consent.check()
 
