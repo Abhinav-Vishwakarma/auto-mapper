@@ -10,11 +10,14 @@ from epfo_assistant.application.error_analysis_service import ErrorAnalysisServi
 from epfo_assistant.application.excel_mapping_service import ExcelMappingService
 from epfo_assistant.application.login_service import LoginService
 from epfo_assistant.application.txt_processor_service import TxtProcessorService
+from epfo_assistant.application.uan_validation_service import UanValidationService
 from epfo_assistant.infrastructure.config_loader import load_settings
 from epfo_assistant.infrastructure.database.sqlite_repository import SqliteHistoryRepository
+from epfo_assistant.infrastructure.epfo.epfo_validation_adapter import EpfoValidationAdapter
 from epfo_assistant.infrastructure.epfo.playwright_bulk_portal import PlaywrightBulkPortalAdapter
 from epfo_assistant.infrastructure.epfo.playwright_login import PlaywrightLoginAdapter
 from epfo_assistant.infrastructure.files.error_analysis_adapter import ErrorAnalysisAdapter
+from epfo_assistant.infrastructure.files.final_export_adapter import FinalExportAdapter
 from epfo_assistant.infrastructure.files.openpyxl_excel_adapter import OpenPyxlExcelAdapter
 from epfo_assistant.infrastructure.files.txt_processor_adapter import TxtProcessorAdapter
 from epfo_assistant.infrastructure.logging.masked_logger import MaskedLogger
@@ -73,6 +76,18 @@ def main() -> int:
         logger=logger,
     )
 
+    validation_adapter = EpfoValidationAdapter(login_adapter=login_adapter)
+    final_export_adapter = FinalExportAdapter()
+    uan_validation_service = UanValidationService(
+        validation_adapter=validation_adapter,
+        export_adapter=final_export_adapter,
+        excel_adapter=excel_adapter,
+        session_store=session_store,
+        history_repo=history_repo,
+        dashboard_service=dashboard_service,
+        logger=logger,
+    )
+
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setStyleSheet(OFFICE_LIGHT_QSS)
@@ -86,6 +101,7 @@ def main() -> int:
         txt_processor_service=txt_processor_service,
         bulk_portal_service=bulk_portal_service,
         error_analysis_service=error_analysis_service,
+        uan_validation_service=uan_validation_service,
         app_title=settings.app_name,
     )
     window.show()

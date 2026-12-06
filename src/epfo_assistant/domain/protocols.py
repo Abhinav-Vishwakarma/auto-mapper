@@ -6,8 +6,11 @@ from epfo_assistant.domain.models import (
     BulkUploadResult,
     ErrorFileSummary,
     FileHistoryEntry,
+    FinalExportRecord,
     ParsedErrorRecord,
     SessionTokens,
+    SystemMemberDetails,
+    UanRecordInput,
 )
 
 
@@ -141,4 +144,39 @@ class ErrorAnalysisAdapterProtocol(Protocol):
         self,
         output_path: str,
         records: list[ParsedErrorRecord],
+    ) -> None: ...
+
+
+class EpfoValidationAdapterProtocol(Protocol):
+    """Port for validating UAN records against EPFO getAadhaarInfo."""
+
+    def validate_record(self, record: UanRecordInput) -> SystemMemberDetails: ...
+
+
+class FinalExportAdapterProtocol(Protocol):
+    """Port for updating UBR Excel corrections and exporting Final_Validated.xlsx."""
+
+    def read_ubr_records(
+        self,
+        ubr_excel_path: str,
+        sheet_name: str,
+        header_row: int = 1,
+        error_rows_only: bool = True,
+    ) -> list[UanRecordInput]: ...
+
+    def apply_correction_to_ubr(
+        self,
+        ubr_excel_path: str,
+        sheet_names: list[str],
+        header_row: int,
+        row_number: int,
+        new_name: str,
+        new_dob: str,
+        new_gender: str,
+    ) -> None: ...
+
+    def export_final_validated(
+        self,
+        output_path: str,
+        records: list[FinalExportRecord],
     ) -> None: ...

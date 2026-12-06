@@ -161,6 +161,61 @@ class ErrorAnalysisResult:
 
 
 @dataclass(slots=True)
+class UanRecordInput:
+    """One member record read from UBR Excel for getAadhaarInfo validation."""
+
+    row_number: int
+    uan: str
+    excel_name: str
+    excel_dob: str
+    excel_gender: str
+    aadhaar_no: str = ""
+    error_reason: str = ""
+
+
+@dataclass(slots=True)
+class SystemMemberDetails:
+    """Parsed system data returned by EPFO getAadhaarInfo."""
+
+    system_name: str = ""
+    system_dob: str = ""
+    system_gender: str = ""
+    aadhaar_masked: str = ""
+    aadhaar_status: str = ""
+    alert_message: str = ""
+    is_verified: bool = False
+
+
+@dataclass(slots=True)
+class UanValidationResult:
+    """Side-by-side comparison and validation outcome for one member row."""
+
+    row_number: int
+    uan: str
+    excel_name: str
+    excel_dob: str
+    excel_gender: str
+    error_reason: str
+    system: SystemMemberDetails
+    status: ValidationStatus
+    highlight: str  # "green", "yellow", or "red"
+    remarks: str = ""
+    applied_correction: bool = False
+
+
+@dataclass(slots=True)
+class FinalExportRecord:
+    """Row written to Final_Validated.xlsx."""
+
+    uan: str
+    name: str
+    dob: str
+    validation_result: ValidationStatus
+    remarks: str
+    timestamp: str
+
+
+@dataclass(slots=True)
 class SessionTokens:
     """In-memory EPFO session tokens. Never persisted to disk."""
 

@@ -23,13 +23,16 @@ from epfo_assistant.application.error_analysis_service import ErrorAnalysisServi
 from epfo_assistant.application.excel_mapping_service import ExcelMappingService
 from epfo_assistant.application.login_service import LoginService
 from epfo_assistant.application.txt_processor_service import TxtProcessorService
+from epfo_assistant.application.uan_validation_service import UanValidationService
 from epfo_assistant.domain.protocols import LoggerProtocol, SessionStoreProtocol
 from epfo_assistant.ui.tabs.download_errors_tab import DownloadErrorsTab
 from epfo_assistant.ui.tabs.error_analysis_tab import ErrorAnalysisTab
 from epfo_assistant.ui.tabs.excel_mapping_tab import ExcelMappingTab
+from epfo_assistant.ui.tabs.final_export_tab import FinalExportTab
 from epfo_assistant.ui.tabs.login_tab import LoginTab
 from epfo_assistant.ui.tabs.placeholder_tab import WorkflowTabShell
 from epfo_assistant.ui.tabs.txt_processor_tab import TxtProcessorTab
+from epfo_assistant.ui.tabs.uan_validation_tab import UanValidationTab
 from epfo_assistant.ui.tabs.upload_file_tab import UploadFileTab
 from epfo_assistant.ui.widgets.dashboard_bar import DashboardBar
 
@@ -109,6 +112,7 @@ class MainWindow(QMainWindow):
         txt_processor_service: TxtProcessorService | None = None,
         bulk_portal_service: BulkPortalService | None = None,
         error_analysis_service: ErrorAnalysisService | None = None,
+        uan_validation_service: UanValidationService | None = None,
         app_title: str = "EPFO Processing Assistant",
     ) -> None:
         super().__init__()
@@ -120,6 +124,7 @@ class MainWindow(QMainWindow):
         self._txt_processor_service = txt_processor_service
         self._bulk_portal_service = bulk_portal_service
         self._error_analysis_service = error_analysis_service
+        self._uan_validation_service = uan_validation_service
         self.last_mapped_excel_path: str = ""
         self.last_processed_txt_path: str = ""
         self.last_error_file_path: str = ""
@@ -194,6 +199,14 @@ class MainWindow(QMainWindow):
                 tab.ubr_updated_for_reupload.connect(self._on_mapping_completed)
                 tab.error_records_ready.connect(self._on_error_records_ready)
                 tab.status_changed.connect(self.set_status)
+            elif idx == 6 and self._uan_validation_service is not None:
+                tab = UanValidationTab(service=self._uan_validation_service)
+                tab.dashboard_updated.connect(self.refresh_dashboard)
+                tab.validation_completed.connect(self._on_validation_completed)
+                tab.status_changed.connect(self.set_status)
+            elif idx == 7 and self._uan_validation_service is not None:
+                tab = FinalExportTab(service=self._uan_validation_service)
+                tab.regenerate_txt_requested.connect(self._on_regenerate_final_txt)
             else:
                 tab = WorkflowTabShell(
                     title=spec.title,
@@ -258,9 +271,27 @@ class MainWindow(QMainWindow):
             self.nav_list.setCurrentRow(5)
 
     def _on_error_records_ready(self, ubr_path: str) -> None:
-        """Store updated UBR Excel path and advance to Step 7 (UAN Validation)."""
+        """Store updated UBR Excel path, pre-load Step 7, and advance to Step 7."""
         self.last_mapped_excel_path = ubr_path
+        val_tab = self.tab_stack.widget(6)
+        if isinstance(val_tab, UanValidationTab):
+            val_tab.load_ubr_excel(ubr_path)
         self.nav_list.setCurrentRow(6)
+
+    def _on_validation_completed(self, results: object) -> None:
+        """Forward validated results to Step 8 (Final Export)."""
+        exp_tab = self.tab_stack.widget(7)
+        if isinstance(exp_tab, FinalExportTab) and isinstance(results, list):
+            exp_tab.set_results(results, ubr_path=self.last_mapped_excel_path)
+        self.nav_list.setCurrentRow(7)
+
+    def _on_regenerate_final_txt(self) -> None:
+        """Send corrected UBR Excel back to Step 3 (TXT Processor) for final #~# TXT."""
+        if self.last_mapped_excel_path:
+            txt_tab = self.tab_stack.widget(2)
+            if isinstance(txt_tab, TxtProcessorTab):
+                txt_tab.load_input_file(self.last_mapped_excel_path)
+        self.nav_list.setCurrentRow(2)
 
     def refresh_dashboard(self) -> None:
         """Sync the DashboardBar with the latest DashboardService state."""
