@@ -19,11 +19,13 @@ from PySide6.QtWidgets import (
 
 from epfo_assistant.application.bulk_portal_service import BulkPortalService
 from epfo_assistant.application.dashboard_service import DashboardService
+from epfo_assistant.application.error_analysis_service import ErrorAnalysisService
 from epfo_assistant.application.excel_mapping_service import ExcelMappingService
 from epfo_assistant.application.login_service import LoginService
 from epfo_assistant.application.txt_processor_service import TxtProcessorService
 from epfo_assistant.domain.protocols import LoggerProtocol, SessionStoreProtocol
 from epfo_assistant.ui.tabs.download_errors_tab import DownloadErrorsTab
+from epfo_assistant.ui.tabs.error_analysis_tab import ErrorAnalysisTab
 from epfo_assistant.ui.tabs.excel_mapping_tab import ExcelMappingTab
 from epfo_assistant.ui.tabs.login_tab import LoginTab
 from epfo_assistant.ui.tabs.placeholder_tab import WorkflowTabShell
@@ -106,6 +108,7 @@ class MainWindow(QMainWindow):
         excel_mapping_service: ExcelMappingService | None = None,
         txt_processor_service: TxtProcessorService | None = None,
         bulk_portal_service: BulkPortalService | None = None,
+        error_analysis_service: ErrorAnalysisService | None = None,
         app_title: str = "EPFO Processing Assistant",
     ) -> None:
         super().__init__()
@@ -116,6 +119,7 @@ class MainWindow(QMainWindow):
         self._excel_mapping_service = excel_mapping_service
         self._txt_processor_service = txt_processor_service
         self._bulk_portal_service = bulk_portal_service
+        self._error_analysis_service = error_analysis_service
         self.last_mapped_excel_path: str = ""
         self.last_processed_txt_path: str = ""
         self.last_error_file_path: str = ""
@@ -184,6 +188,12 @@ class MainWindow(QMainWindow):
                 tab = DownloadErrorsTab(service=self._bulk_portal_service)
                 tab.error_file_selected.connect(self._on_error_file_downloaded)
                 tab.status_changed.connect(self.set_status)
+            elif idx == 5 and self._error_analysis_service is not None:
+                tab = ErrorAnalysisTab(service=self._error_analysis_service)
+                tab.errors_updated.connect(self.refresh_dashboard)
+                tab.ubr_updated_for_reupload.connect(self._on_mapping_completed)
+                tab.error_records_ready.connect(self._on_error_records_ready)
+                tab.status_changed.connect(self.set_status)
             else:
                 tab = WorkflowTabShell(
                     title=spec.title,
@@ -218,11 +228,14 @@ class MainWindow(QMainWindow):
             self._status_progress.setVisible(False)
 
     def _on_mapping_completed(self, output_path: str) -> None:
-        """Store the UBR output path, pre-load Step 3, and advance to Step 3."""
+        """Store the UBR output path, pre-load Steps 3 & 6, and advance to Step 3."""
         self.last_mapped_excel_path = output_path
         txt_tab = self.tab_stack.widget(2)
         if isinstance(txt_tab, TxtProcessorTab):
             txt_tab.load_input_file(output_path)
+        err_tab = self.tab_stack.widget(5)
+        if isinstance(err_tab, ErrorAnalysisTab):
+            err_tab.load_ubr_excel(output_path)
         self.nav_list.setCurrentRow(2)
 
     def _on_txt_completed(self, output_path: str) -> None:
@@ -234,11 +247,20 @@ class MainWindow(QMainWindow):
         self.nav_list.setCurrentRow(3)
 
     def _on_error_file_downloaded(self, error_path: str) -> None:
-        """Refresh Step 5 file list and store latest error file path for Step 6."""
+        """Refresh Step 5 file list, pre-load Step 6, and advance to Step 6."""
         self.last_error_file_path = error_path
         dl_tab = self.tab_stack.widget(4)
         if isinstance(dl_tab, DownloadErrorsTab):
             dl_tab.refresh_files()
+        err_tab = self.tab_stack.widget(5)
+        if isinstance(err_tab, ErrorAnalysisTab):
+            err_tab.load_error_txt(error_path)
+            self.nav_list.setCurrentRow(5)
+
+    def _on_error_records_ready(self, ubr_path: str) -> None:
+        """Store updated UBR Excel path and advance to Step 7 (UAN Validation)."""
+        self.last_mapped_excel_path = ubr_path
+        self.nav_list.setCurrentRow(6)
 
     def refresh_dashboard(self) -> None:
         """Sync the DashboardBar with the latest DashboardService state."""

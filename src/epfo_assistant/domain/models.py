@@ -128,6 +128,39 @@ class BulkUploadResult:
 
 
 @dataclass(slots=True)
+class ParsedErrorRecord:
+    """One parsed line from an EPFO error TXT file."""
+
+    line_number: int
+    error_reason: str
+    error_category: str
+    extracted_uan: str = ""
+    aadhaar_last4: str = ""
+
+
+@dataclass(slots=True)
+class ErrorFileSummary:
+    """Aggregated summary of a parsed EPFO error TXT file."""
+
+    records: list[ParsedErrorRecord] = field(default_factory=list)
+    total_records: int = 0
+    processed_count: int = 0
+    failed_count: int = 0
+    uan_extracted_count: int = 0
+    category_counts: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class ErrorAnalysisResult:
+    """Outcome of applying Pass 1 UANs or Pass 2 Error Records sheet to UBR Excel."""
+
+    ubr_excel_path: str
+    updated_count: int
+    aadhaar_mismatch_count: int = 0
+    sheet_created: str = ""
+
+
+@dataclass(slots=True)
 class SessionTokens:
     """In-memory EPFO session tokens. Never persisted to disk."""
 

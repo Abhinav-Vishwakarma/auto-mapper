@@ -2,7 +2,13 @@
 
 from typing import Optional, Protocol
 
-from epfo_assistant.domain.models import BulkUploadResult, FileHistoryEntry, SessionTokens
+from epfo_assistant.domain.models import (
+    BulkUploadResult,
+    ErrorFileSummary,
+    FileHistoryEntry,
+    ParsedErrorRecord,
+    SessionTokens,
+)
 
 
 class SessionStoreProtocol(Protocol):
@@ -107,3 +113,32 @@ class EpfoBulkPortalProtocol(Protocol):
         downloads_dir: str,
         auto_delete: bool = True,
     ) -> Optional[str]: ...
+
+
+class ErrorAnalysisAdapterProtocol(Protocol):
+    """Port for parsing EPFO error TXT files and updating UBR Excel workbooks."""
+
+    def parse_error_txt(self, error_txt_path: str) -> ErrorFileSummary: ...
+
+    def update_uans_in_ubr(
+        self,
+        ubr_excel_path: str,
+        sheet_name: str,
+        header_row: int,
+        records: list[ParsedErrorRecord],
+    ) -> tuple[int, int]: ...
+
+    def create_error_records_sheet(
+        self,
+        ubr_excel_path: str,
+        source_sheet: str,
+        header_row: int,
+        records: list[ParsedErrorRecord],
+        target_sheet: str = "Error Records",
+    ) -> int: ...
+
+    def export_errors_xlsx(
+        self,
+        output_path: str,
+        records: list[ParsedErrorRecord],
+    ) -> None: ...
