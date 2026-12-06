@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from epfo_assistant.application.error_analysis_service import ErrorAnalysisService
 from epfo_assistant.application.uan_validation_service import UanValidationService
 from epfo_assistant.domain.models import UanRecordInput, UanValidationResult, ValidationStatus
 from epfo_assistant.ui.widgets.common import (
@@ -67,10 +68,19 @@ class UanValidationTab(QWidget):
     dashboard_updated = Signal()
     status_changed = Signal(str, bool)
 
-    def __init__(self, service: UanValidationService, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        service: UanValidationService,
+        error_analysis_service: ErrorAnalysisService | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self._service = service
+        self._error_service = error_analysis_service
         self._ubr_path = ""
+        self._manual_error_txt_path = ""
+        self._error_line_numbers: set[int] = set()
+        self._error_reasons_by_line: dict[int, str] = {}
         self._results: list[UanValidationResult] = []
         self._thread: Optional[QThread] = None
         self._worker: Optional[_ValidationWorker] = None
@@ -121,6 +131,24 @@ class UanValidationTab(QWidget):
         self.error_only_chk.setChecked(True)
         file_row.addWidget(self.error_only_chk)
         layout.addLayout(file_row)
+
+        # Optional manual Error TXT attachment row
+        txt_row = QHBoxLayout()
+        txt_row.setSpacing(10)
+        self.select_err_txt_btn = SecondaryActionButton("Select Error TXT (Optional)")
+        self.select_err_txt_btn.clicked.connect(self._on_select_error_txt)
+        txt_row.addWidget(self.select_err_txt_btn)
+
+        self.err_txt_label = QLabel("No manual Error TXT attached (uses 'Error Records' sheet by default)")
+        self.err_txt_label.setStyleSheet("color: #605E5C;")
+        txt_row.addWidget(self.err_txt_label, stretch=1)
+
+        self.clear_err_txt_btn = QPushButton("Clear")
+        self.clear_err_txt_btn.setObjectName("CompactButton")
+        self.clear_err_txt_btn.clicked.connect(self._on_clear_error_txt)
+        self.clear_err_txt_btn.setVisible(False)
+        txt_row.addWidget(self.clear_err_txt_btn)
+        layout.addLayout(txt_row)
 
         # Action buttons & progress bar
         btn_row = QHBoxLayout()
@@ -210,17 +238,57 @@ class UanValidationTab(QWidget):
         if path:
             self.load_ubr_excel(path)
 
+    def _on_select_error_txt(self) -> None:
+        if self._error_service is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select EPFO Error TXT File", "", "Text Files (*.txt)"
+        )
+        if not path:
+            return
+        try:
+            summary = self._error_service.analyze_error_file(path)
+        except Exception as exc:
+            show_friendly_error(self, "Could Not Read Error TXT", exc)
+            return
+
+        self._manual_error_txt_path = path
+        self._error_line_numbers = {r.line_number for r in summary.records}
+        self._error_reasons_by_line = {r.line_number: r.error_reason for r in summary.records}
+        self.err_txt_label.setText(
+            f"{Path(path).name} ({len(summary.records)} error line(s) loaded)"
+        )
+        self.err_txt_label.setStyleSheet("color: #201F1E; font-weight: 600;")
+        self.clear_err_txt_btn.setVisible(True)
+
+    def _on_clear_error_txt(self) -> None:
+        self._manual_error_txt_path = ""
+        self._error_line_numbers = set()
+        self._error_reasons_by_line = {}
+        self.err_txt_label.setText("No manual Error TXT attached (uses 'Error Records' sheet by default)")
+        self.err_txt_label.setStyleSheet("color: #605E5C;")
+        self.clear_err_txt_btn.setVisible(False)
+
     def _on_validate_all(self) -> None:
         if not self._ubr_path:
             show_friendly_error(self, "File Required", "Please select a UBR Excel file first.")
             return
         try:
+            use_manual_txt = bool(self._error_line_numbers)
             records = self._service.load_records(
                 self._ubr_path,
                 sheet_name=self.sheet_combo.currentText(),
                 header_row=1,
-                error_rows_only=self.error_only_chk.isChecked(),
+                error_rows_only=False if use_manual_txt else self.error_only_chk.isChecked(),
             )
+            if use_manual_txt:
+                filtered: list[UanRecordInput] = []
+                for rec in records:
+                    line_no = rec.row_number - 1
+                    if line_no in self._error_line_numbers:
+                        rec.error_reason = self._error_reasons_by_line.get(line_no, rec.error_reason)
+                        filtered.append(rec)
+                records = filtered
         except Exception as exc:
             show_friendly_error(self, "Could Not Load Records", exc)
             return

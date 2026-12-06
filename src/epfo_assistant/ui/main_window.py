@@ -200,7 +200,10 @@ class MainWindow(QMainWindow):
                 tab.error_records_ready.connect(self._on_error_records_ready)
                 tab.status_changed.connect(self.set_status)
             elif idx == 6 and self._uan_validation_service is not None:
-                tab = UanValidationTab(service=self._uan_validation_service)
+                tab = UanValidationTab(
+                    service=self._uan_validation_service,
+                    error_analysis_service=self._error_analysis_service,
+                )
                 tab.dashboard_updated.connect(self.refresh_dashboard)
                 tab.validation_completed.connect(self._on_validation_completed)
                 tab.status_changed.connect(self.set_status)
